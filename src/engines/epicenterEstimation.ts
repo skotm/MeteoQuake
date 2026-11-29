@@ -296,6 +296,8 @@ const MAGNITUDE_MAX = 8.0;
 // 【上限を外す場合】緊急地震速報との連動シミュレーション(検知テスト)の間だけ、上限をこの値まで広げる。
 // 通常は上の方針(3.0〜8.0)のまま。updateAll()のopts.magnitudeMaxで指定する(resolveMagnitudeMax参照)。
 export const MAGNITUDE_MAX_UNLIMITED = 10.0;
+// 上限を外した範囲のMを、改善が頭打ちになるところで止める割合(fitMagnitude参照)。小さいほど、大きなMまで進める。
+const MAGNITUDE_KNEE_FRACTION = 0.10;
 export function resolveMagnitudeMax(requested?: number | null): number {
   if (typeof requested !== "number" || !Number.isFinite(requested) || requested <= MAGNITUDE_MAX) return MAGNITUDE_MAX;
   return Math.min(MAGNITUDE_MAX_UNLIMITED, Math.round(requested * 10) / 10);
@@ -823,6 +825,9 @@ function fitMagnitude(candidate, detections, detectionWeightById, magnitudeCandi
 
   let bestMagnitude = magnitudeCandidates[0];
   let bestSumSq = Infinity;
+  // 上限を外した範囲(M8.0より大きい候補)を使う時のために、候補ごとの誤差も控えておく。
+  const extended = magnitudeCandidates[magnitudeCandidates.length - 1] > MAGNITUDE_MAX + 1e-9;
+  const sumSqByCandidate: number[] = extended ? [] : (undefined as unknown as number[]);
   for (const m of magnitudeCandidates) {
     // マグニチュードと深さだけで決まる項は、観測点のループの外で1回だけ計算する(calcPeakIntensityと同じ結果)
     const peakIntensityAt = createPeakIntensityModel(m, candidate.depthKm);
@@ -832,7 +837,30 @@ function fitMagnitude(candidate, detections, detectionWeightById, magnitudeCandi
       const diff = predicted - withObserved[i].observed;
       sumSq += weightByStation[i] * diff * diff;
     }
+    if (extended) sumSqByCandidate.push(sumSq);
     if (sumSq < bestSumSq) { bestSumSq = sumSq; bestMagnitude = m; }
+  }
+
+  // 【上限を外した範囲の安定化】M8.0より大きい推定は、震源に近い観測点の震度が飽和して(予測式は、断層の長さで
+  // 震源距離が頭打ちになる)、Mを上げても予測がほとんど変わらなくなる。一方、実際の揺れは予測式よりわずかに強く出るため、
+  // 誤差は、Mが大きいほど少しずつ小さくなり続け、最小になるのが上限のM10になる(M8.5付近から一気にM10へ上がる)。
+  // そこで、M8.0以下の最良の誤差から、全体の最小までの改善のうち、MAGNITUDE_KNEE_FRACTION(10%)の改善しか残らない
+  // 最初のMで止める(改善が頭打ちになるM)。M8.0以下が最良の時は、これまでどおり。
+  if (extended && bestMagnitude > MAGNITUDE_MAX + 1e-9) {
+    let baselineSumSq = Infinity;
+    for (let k = 0; k < magnitudeCandidates.length; k++) {
+      if (magnitudeCandidates[k] <= MAGNITUDE_MAX + 1e-9 && sumSqByCandidate[k] < baselineSumSq) baselineSumSq = sumSqByCandidate[k];
+    }
+    if (Number.isFinite(baselineSumSq) && baselineSumSq > bestSumSq) {
+      const threshold = bestSumSq + MAGNITUDE_KNEE_FRACTION * (baselineSumSq - bestSumSq);
+      for (let k = 0; k < magnitudeCandidates.length; k++) {
+        if (magnitudeCandidates[k] > MAGNITUDE_MAX + 1e-9 && sumSqByCandidate[k] <= threshold) {
+          bestMagnitude = magnitudeCandidates[k];
+          bestSumSq = sumSqByCandidate[k];
+          break;
+        }
+      }
+    }
   }
 
   return { magnitude: bestMagnitude, sumSq: bestSumSq };
