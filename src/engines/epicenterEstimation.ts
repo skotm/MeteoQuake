@@ -293,11 +293,28 @@ const CALIBRATION_MAGNITUDE_CANDIDATES = [3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0
 // 0.83、2.0で1.17、下限なしで1.97)ので、下限は3.0のままが妥当。
 const MAGNITUDE_MIN = 3.0;
 const MAGNITUDE_MAX = 8.0;
-const FINAL_MAGNITUDE_CANDIDATES = (() => {
-  const arr = [];
-  for (let m = MAGNITUDE_MIN; m <= MAGNITUDE_MAX + 1e-9; m += 0.1) arr.push(Math.round(m * 10) / 10);
+// 【上限を外す場合】緊急地震速報との連動シミュレーション(検知テスト)の間だけ、上限をこの値まで広げる。
+// 通常は上の方針(3.0〜8.0)のまま。updateAll()のopts.magnitudeMaxで指定する(resolveMagnitudeMax参照)。
+export const MAGNITUDE_MAX_UNLIMITED = 10.0;
+export function resolveMagnitudeMax(requested?: number | null): number {
+  if (typeof requested !== "number" || !Number.isFinite(requested) || requested <= MAGNITUDE_MAX) return MAGNITUDE_MAX;
+  return Math.min(MAGNITUDE_MAX_UNLIMITED, Math.round(requested * 10) / 10);
+}
+function buildFinalMagnitudeCandidates(max: number): number[] {
+  const arr: number[] = [];
+  for (let m = MAGNITUDE_MIN; m <= max + 1e-9; m += 0.1) arr.push(Math.round(m * 10) / 10);
   return arr;
-})();
+}
+// いま推定に使っている上限と、その候補。updateAll()が呼び出しの間だけ切り替え、終わったら既定へ戻す
+// (推定は同期処理なので、呼び出しの間に他の推定が割り込むことはない)。
+let magnitudeMaxActive = MAGNITUDE_MAX;
+let finalMagnitudeCandidatesCache = { max: MAGNITUDE_MAX, list: buildFinalMagnitudeCandidates(MAGNITUDE_MAX) };
+function getFinalMagnitudeCandidates(): number[] {
+  if (finalMagnitudeCandidatesCache.max !== magnitudeMaxActive) {
+    finalMagnitudeCandidatesCache = { max: magnitudeMaxActive, list: buildFinalMagnitudeCandidates(magnitudeMaxActive) };
+  }
+  return finalMagnitudeCandidatesCache.list;
+}
 
 // 震源推定として意味のある最低検知点数(これ未満はnullを返す)
 const MIN_DETECTION_POINTS = 2;
@@ -1374,7 +1391,7 @@ function estimateEpicenterCore(event, allStations, now, opts) {
   // より細かい候補(FINAL_MAGNITUDE_CANDIDATES)でフィットし直す。1回しか
   // 呼ばないため、探索コストは気にしなくてよい。観測点数が少なすぎる
   // (MIN_POINTS_FOR_AMPLITUDE_CHECK未満)場合はnullになる。
-  const magnitudeFit = fitMagnitude(best, estimationDetections, detectionWeightById, FINAL_MAGNITUDE_CANDIDATES);
+  const magnitudeFit = fitMagnitude(best, estimationDetections, detectionWeightById, getFinalMagnitudeCandidates());
 
   return {
     lat: best.lat,
@@ -1405,10 +1422,10 @@ function estimateEpicenterCore(event, allStations, now, opts) {
     // (=M8.0以上の大規模な地震) / null: 範囲の内側(または推定なし)
     magnitudeBound: magnitudeFit
       ? (magnitudeFit.magnitude <= MAGNITUDE_MIN + 1e-9 ? 'low'
-        : magnitudeFit.magnitude >= MAGNITUDE_MAX - 1e-9 ? 'high' : null)
+        : magnitudeFit.magnitude >= magnitudeMaxActive - 1e-9 ? 'high' : null)
       : null,
     magnitudeAtBound: magnitudeFit
-      ? (magnitudeFit.magnitude <= MAGNITUDE_MIN + 1e-9 || magnitudeFit.magnitude >= MAGNITUDE_MAX - 1e-9)
+      ? (magnitudeFit.magnitude <= MAGNITUDE_MIN + 1e-9 || magnitudeFit.magnitude >= magnitudeMaxActive - 1e-9)
       : false,
     magnitude: magnitudeFit ? magnitudeFit.magnitude : null,
   };
@@ -1428,6 +1445,7 @@ function estimateEpicenterCore(event, allStations, now, opts) {
  */
 export class EpicenterEstimator {
   constructor() {
+    this.magnitudeMax = MAGNITUDE_MAX; // このestimatorが最後に使った上限。変わったら、古い推定を使い回さない
     // stableDepthKm: 【対策: 深さの推定誤差がとても大きい問題】stablePos
     // (緯度経度)に加えて、深さも安定判定に含めるための記憶。
     this.cache = new Map(); // eventId -> { pointCount, revision, computedAt, result, stablePos, stableDepthKm, firstStableAt }
@@ -1437,6 +1455,7 @@ export class EpicenterEstimator {
   // 切り替え前のイベントの推定キャッシュを破棄する。
   reset() {
     this.cache = new Map();
+    this.magnitudeMax = MAGNITUDE_MAX;
   }
 
   /**
@@ -1446,7 +1465,23 @@ export class EpicenterEstimator {
    * 呼び出し側のtickの実時刻を渡すことを想定している。
    * 戻り値: Map<eventId, estimateEpicenter()の戻り値にconfirmedを追加したもの | null>
    */
-  updateAll(events, allStations: unknown[] | null = null, now = Date.now()) {
+  updateAll(events, allStations: unknown[] | null = null, now = Date.now(), opts: { magnitudeMax?: number | null } = {}) {
+    // 連動シミュレーションの間だけ、推定Mの上限を外す(opts.magnitudeMax)。上限が変わった時は、
+    // 古い上限で求めた推定を使い回さないよう、キャッシュを捨てる。
+    const magnitudeMax = resolveMagnitudeMax(opts?.magnitudeMax);
+    if (magnitudeMax !== this.magnitudeMax) {
+      this.cache = new Map();
+      this.magnitudeMax = magnitudeMax;
+    }
+    magnitudeMaxActive = magnitudeMax;
+    try {
+      return this.updateAllWithActiveLimit(events, allStations, now);
+    } finally {
+      magnitudeMaxActive = MAGNITUDE_MAX;
+    }
+  }
+
+  updateAllWithActiveLimit(events, allStations: unknown[] | null, now: number) {
     const activeIds = new Set();
     const results = new Map();
 
@@ -1671,7 +1706,7 @@ function estimateGlobalPass(event, cur, allStations, now) {
   if (firstDistKm == null || firstDistKm <= 0) firstDistKm = NEAR_STATION_FIXED_WEIGHT_RADIUS_KM;
   const near = selectNearestDetections(dets, [{ lat: g.lat, lon: g.lon }], first);
   const nearWeights = new Map(near.map(d => [d.id, weightForDistance(haversineKm(g.lat, g.lon, d.lat, d.lon), firstDistKm)]));
-  const mf = fitMagnitude({ lat: g.lat, lon: g.lon, depthKm: g.depthKm }, near, nearWeights, FINAL_MAGNITUDE_CANDIDATES);
+  const mf = fitMagnitude({ lat: g.lat, lon: g.lon, depthKm: g.depthKm }, near, nearWeights, getFinalMagnitudeCandidates());
   // 【Global Pass後の評価指標の再計算】位置・深さを採用した候補に変えたので、これらに依存する
   // 評価指標(誤差レベル・到達時刻RMS・方位角ギャップ・一意性)も、旧候補(cur)の値を引き継がず、
   // 採用した候補で求め直す。推定位置と評価指標が常に同じ候補に対応するようにするため。
@@ -1704,8 +1739,8 @@ function estimateGlobalPass(event, cur, allStations, now) {
     estimationPointCount: near.length,
     timeRmsMs: computeTimeResidualRmsMs(picked, near, nearWeights),
     magnitude: mf ? mf.magnitude : cur.magnitude,
-    magnitudeAtBound: mf ? (mf.magnitude <= MAGNITUDE_MIN + 1e-9 || mf.magnitude >= MAGNITUDE_MAX - 1e-9) : false,
-    magnitudeBound: mf ? (mf.magnitude <= MAGNITUDE_MIN + 1e-9 ? 'low' : mf.magnitude >= MAGNITUDE_MAX - 1e-9 ? 'high' : null) : null,
+    magnitudeAtBound: mf ? (mf.magnitude <= MAGNITUDE_MIN + 1e-9 || mf.magnitude >= magnitudeMaxActive - 1e-9) : false,
+    magnitudeBound: mf ? (mf.magnitude <= MAGNITUDE_MIN + 1e-9 ? 'low' : mf.magnitude >= magnitudeMaxActive - 1e-9 ? 'high' : null) : null,
     depthLimitKm: g.depthKm > MANY_POINTS_MAX_DEPTH_KM ? DEEP_SEARCH.maxDepthKm : cur.depthLimitKm,
     globalPass: true,
   };
@@ -1737,9 +1772,9 @@ function estimateWidePass(event, allStations, now, r1) {
   if (firstDistKm == null || firstDistKm <= 0) firstDistKm = NEAR_STATION_FIXED_WEIGHT_RADIUS_KM;
   const near = selectNearestDetections(dets, [{ lat: first.lat, lon: first.lon }], first);
   const nearWeights = new Map(near.map(d => [d.id, weightForDistance(haversineKm(first.lat, first.lon, d.lat, d.lon), firstDistKm)]));
-  const mf = fitMagnitude({ lat: r2.lat, lon: r2.lon, depthKm: r2.depthKm }, near, nearWeights, FINAL_MAGNITUDE_CANDIDATES);
+  const mf = fitMagnitude({ lat: r2.lat, lon: r2.lon, depthKm: r2.depthKm }, near, nearWeights, getFinalMagnitudeCandidates());
   const magnitude = mf ? mf.magnitude : r2.magnitude;
-  const atBound = mf ? (mf.magnitude <= MAGNITUDE_MIN + 1e-9 || mf.magnitude >= MAGNITUDE_MAX - 1e-9) : false;
-  const bound = mf ? (mf.magnitude <= MAGNITUDE_MIN + 1e-9 ? 'low' : mf.magnitude >= MAGNITUDE_MAX - 1e-9 ? 'high' : null) : null;
+  const atBound = mf ? (mf.magnitude <= MAGNITUDE_MIN + 1e-9 || mf.magnitude >= magnitudeMaxActive - 1e-9) : false;
+  const bound = mf ? (mf.magnitude <= MAGNITUDE_MIN + 1e-9 ? 'low' : mf.magnitude >= magnitudeMaxActive - 1e-9 ? 'high' : null) : null;
   return { ...r2, pointCount: dets.length, widePass: true, magnitude, magnitudeAtBound: atBound, magnitudeBound: bound };
 }
