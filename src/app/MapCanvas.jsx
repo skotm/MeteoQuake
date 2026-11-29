@@ -152,6 +152,7 @@ export function MapCanvas({
   // 揺れ検知(shakeDetectionEnabled)自体がOFFの間は、推定に使う揺れ検知
   // イベントが発生しないため実質的に動作しない。
   epicenterEstimationEnabled = false,
+  epicenterMagnitudeUnlimited = false, // 緊急地震速報との連動シミュレーション中は、震源推定のMの上限(8.0)を外す
   // グリッド(セル)方式の揺れ検知(gridDetection.ts)のON/OFFと、セル枠の表示のON/OFF。
   // 既存の揺れ検知とは独立に動き、併用して比較できる。
   gridDetectionEnabled = false,
@@ -2200,8 +2201,9 @@ export function MapCanvas({
       shakeDetectionEnabled,
       gridDetectionEnabled,
       epicenterEstimationEnabled,
+      estimationMagnitudeMax: epicenterMagnitudeUnlimited ? 10 : null,
     }, applyAnalysis);
-  }, [realtimeStations, realtimeValues, status, showRealtimeMapLayers, realtimeIntensityThreshold, realtimeRisingEnabled, replayJmaColorEnabled, shakeDetectionEnabled, epicenterEstimationEnabled, gridDetectionEnabled, detectedOutlineEnabled, gridCellsVisible, showLowConfidenceEstimates, realtimeSourceMode, replayActive, replayDataTimeMs, isWide, cameraSettings]);
+  }, [realtimeStations, realtimeValues, status, showRealtimeMapLayers, realtimeIntensityThreshold, realtimeRisingEnabled, replayJmaColorEnabled, shakeDetectionEnabled, epicenterEstimationEnabled, epicenterMagnitudeUnlimited, gridDetectionEnabled, detectedOutlineEnabled, gridCellsVisible, showLowConfidenceEstimates, realtimeSourceMode, replayActive, replayDataTimeMs, isWide, cameraSettings]);
 
   // 緊急地震速報: P波・S波の伝播円と震源マーカーをリアルタイムに更新する。
   // eews自体は1秒間隔のstate更新(App側の生存タイマー)にしか追従しないため、

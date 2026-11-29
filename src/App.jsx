@@ -3542,6 +3542,7 @@ export default function App() {
           cameraSettings={mapCameraSettings}
           onShakeEventsChange={setShakeEvents}
           epicenterEstimationEnabled={epicenterEstimationEnabled}
+          epicenterMagnitudeUnlimited={hasLinkedShakeTest}
           gridDetectionEnabled={shakeDetectionEnabled && gridDetectionEnabled}
           gridCellsVisible={gridCellsVisible}
           detectedOutlineEnabled={detectedOutlineEnabled}

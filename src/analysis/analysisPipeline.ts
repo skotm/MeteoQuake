@@ -47,6 +47,10 @@ export interface AnalysisTickInput {
   shakeDetectionEnabled: boolean;
   gridDetectionEnabled: boolean;
   epicenterEstimationEnabled: boolean;
+  /**
+   * 震源推定のMの上限を、この値まで広げる(省略・nullなら既定の3.0〜8.0)。緊急地震速報との連動シミュレーションの間だけ指定する。
+   */
+  estimationMagnitudeMax?: number | null;
 }
 
 export interface AnalysisTickOptions {
@@ -130,7 +134,7 @@ export class AnalysisPipeline {
   /** 1tick分、検知・震源推定・グリッド検知を進める。 */
   tick(input: AnalysisTickInput, options: AnalysisTickOptions = {}): AnalysisTickOutput {
     const skipEstimation = options.skipEstimation === true;
-    const { values, now, sourceMode, replayClock, shakeDetectionEnabled, gridDetectionEnabled, epicenterEstimationEnabled } = input;
+    const { values, now, sourceMode, replayClock, shakeDetectionEnabled, gridDetectionEnabled, epicenterEstimationEnabled, estimationMagnitudeMax } = input;
     const stations = this.stations;
 
     // 【データ源切り替え対策】リアルタイム⇔リプレイ・検知テストが切り替わった場合、それまでの検知
@@ -194,7 +198,7 @@ export class AnalysisPipeline {
         estimates = this.lastEstimates;
       } else {
         estimates = shakeEvents.length > 0
-          ? this.estimator.updateAll(shakeEvents, stations, now)
+          ? this.estimator.updateAll(shakeEvents, stations, now, { magnitudeMax: estimationMagnitudeMax })
           : new Map();
         this.lastEstimates = estimates;
         // 【対策C: 検知が分散してしまう問題】より精度の高い推定結果を、イベント統合判定(canEventsMerge)へ
@@ -231,7 +235,7 @@ export class AnalysisPipeline {
         gridEstimates = this.gridInternalEst?.map ?? new Map();
       } else if (epicenterEstimationEnabled) {
         gridEstimates = gridResult.events.length > 0
-          ? this.gridEstimator.updateAll(gridResult.events, stations, now)
+          ? this.gridEstimator.updateAll(gridResult.events, stations, now, { magnitudeMax: estimationMagnitudeMax })
           : new Map();
         this.gridInternalEst = { at: now, map: gridEstimates };
       } else {
