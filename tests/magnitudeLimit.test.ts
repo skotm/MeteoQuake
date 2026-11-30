@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EpicenterEstimator, MAGNITUDE_MAX_UNLIMITED, resolveMagnitudeMax } from "../src/engines/epicenterEstimation";
+import { EpicenterEstimator, MAGNITUDE_MAX_UNLIMITED, limitMagnitudeGrowth, resolveMagnitudeMax } from "../src/engines/epicenterEstimation";
 import { createPeakIntensityModel } from "../src/engines/shakeTestSimulation";
-import { prepareRealisticWaves, waveValueAt } from "../src/engines/shakeTestWaveform";
+import { readFileSync } from "node:fs";
+import { buildSiteLookup, prepareRealisticWaves, waveValueAt } from "../src/engines/shakeTestWaveform";
 import { haversineKm, makeDetections, stationGrid, T0 } from "./helpers";
 
 // M9.0・深さ20kmの地震を、推定が使うのと同じ震度の予測式で作った検知(各観測点の震度つき)。
@@ -89,4 +90,76 @@ test("上限を外しても、M8.5・M9.0の揺れで、推定Mが一気に上�
 test("M8.0の揺れ・上限を外さない場合は、これまでどおり(M8.0を超えない)", () => {
   const m = estimateOverTime(9.0, null);
   assert.ok(Math.max(...m) <= 8.0 + 1e-9, m.join(","));
+});
+
+test("上昇速度の制限: M8.0を超える分だけ、0.3M/秒までしか上がらない。下がる時・M8.0以下は制限しない", () => {
+  assert.equal(limitMagnitudeGrowth(8.5, 1, 9.6), 8.8);      // M8.5→9.6の一気の上昇は、1秒で+0.3まで
+  assert.equal(limitMagnitudeGrowth(8.5, 3.7, 9.6), 9.6);    // 3.7秒かければ到達する
+  assert.equal(limitMagnitudeGrowth(7.9, 1, 9.6), 8.3);      // M8.0より下からは、M8.0を起点に制限する
+  assert.equal(limitMagnitudeGrowth(9.6, 1, 8.5), 8.5);      // 下がる時は、すぐ追従する
+  assert.equal(limitMagnitudeGrowth(6.0, 1, 7.8), 7.8);      // M8.0以下の分は、これまでどおり制限しない
+  assert.equal(limitMagnitudeGrowth(null, 0, 9.6), 9.6);     // 最初の推定は、そのまま
+  assert.equal(limitMagnitudeGrowth(8.5, -5, 9.6), 8.5);     // 時計が戻った(経過が負)場合も、増やさない
+});
+
+test("上限を外した推定器: 当てはめが急に大きくなっても、表示するMは段階的に上がる", () => {
+  const withMagnitude = (m: number) => {
+    const model = createPeakIntensityModel(m, ep.depth);
+    const dets = makeDetections(stations, ep, 80, 50).map((d: any) => ({ ...d, intensity: model(Math.hypot(haversineKm(ep.lat, ep.lon, d.lat, d.lon), ep.depth)) }));
+    return { id: 1, detections: dets, pointCount: dets.length };
+  };
+  const small = withMagnitude(8.0);
+  const big = withMagnitude(9.0);
+  const est = new EpicenterEstimator();
+  const at = (ev: any, sec: number, rev: number) =>
+    (est.updateAll([{ ...ev, pointCount: ev.pointCount + rev, revision: rev }], stations, now + sec * 1000, { magnitudeMax: 10 }).get(1) as any).magnitude as number;
+  const m0 = at(small, 0, 1);
+  const series = [at(big, 1, 2), at(big, 2, 3), at(big, 3, 4), at(big, 4, 5), at(big, 5, 6)];
+  console.log("limit series:", m0, series.join(" "));
+  assert.ok(m0 < 8.3, `最初は小さい推定: ${m0}`);
+  assert.ok(series[0] <= m0 + 0.3 + 1e-9, `1秒後は+0.3まで: ${series[0]}`);
+  for (let i = 1; i < series.length; i++) assert.ok(series[i] - series[i - 1] <= 0.3 + 1e-9, `毎秒+0.3まで: ${series.join(",")}`);
+  assert.ok(series[series.length - 1] >= m0 + 0.5, `最後は大きい推定に追いつく: ${series.join(",")}`);
+});
+
+// 実際の観測点(約4,400点)と、断層を使った揺れ。Mの当てはめは、震源距離700km以内の全観測点を使う。
+const masterStations = JSON.parse(readFileSync(new URL("../public/map/stations_with_amp_revised.json", import.meta.url), "utf8"));
+const realStations = masterStations
+  .map((s: any, i: number) => ({ id: i + 1, lat: Number(s.lat), lon: Number(s.lon) }))
+  .filter((s: any) => Number.isFinite(s.lat) && Number.isFinite(s.lon));
+const siteLookup = buildSiteLookup(masterStations);
+
+function estimateRealStations(trueM: number, times: number[]) {
+  const q = { lat: 37.3, lon: 143.0, magnitude: trueM, depth: 20 }; // 福島県沖
+  const waves = prepareRealisticWaves(q, realStations, { fault: { strikeDeg: 0, direction: "both", ruptureSpeedKmS: 2.8 }, siteLookup, offshore: true } as any);
+  const est = new EpicenterEstimator();
+  return times.map((t) => {
+    const tMs = t * 1000;
+    const dets: any[] = [];
+    for (const s of realStations) {
+      const w = waves.get(s.id);
+      if (!w || tMs < w.pArrivalMs) continue;
+      dets.push({ ...s, detectedAt: T0 + w.pArrivalMs, level: 1, intensity: waveValueAt(w, tMs) ?? 0, sWaveDetectedAt: tMs >= w.sArrivalMs ? T0 + w.sArrivalMs : null });
+    }
+    dets.sort((a, b) => a.detectedAt - b.detectedAt);
+    const r: any = est.updateAll([{ id: 1, detections: dets, pointCount: dets.length, revision: t }], realStations, T0 + tMs, { magnitudeMax: MAGNITUDE_MAX_UNLIMITED }).get(1);
+    return r.magnitude as number;
+  });
+}
+
+test("実際の観測点: 上限を外しても、推定Mは滑らかに上がり、M8.0を超えて、上限(M10)に張り付かない", () => {
+  for (const trueM of [8.7, 9.5]) {
+    const m = estimateRealStations(trueM, [50, 56, 62, 70, 85]);
+    console.log(`real stations true M${trueM}:`, m.join(" "));
+    assert.ok(m[m.length - 1] > 8.0, `M8.0を超える推定ができる: ${m.join(",")}`);
+    assert.ok(Math.max(...m) < 9.8, `上限に張り付かない: ${m.join(",")}`);
+    for (let i = 1; i < m.length; i++) assert.ok(m[i] - m[i - 1] <= 0.5, `急に上がらない: ${m.join(",")}`);
+  }
+});
+
+test("実際の観測点: 大きい地震ほど、推定Mも大きい(M8.0→8.7→9.5で、推定が逆転しない)", () => {
+  const last = (trueM: number) => estimateRealStations(trueM, [85])[0];
+  const a = last(8.0), b = last(8.7), c = last(9.5);
+  console.log("real stations final:", a, b, c);
+  assert.ok(a <= b + 1e-9 && b <= c + 1e-9, `${a} ${b} ${c}`);
 });

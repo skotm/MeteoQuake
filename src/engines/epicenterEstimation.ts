@@ -298,6 +298,20 @@ const MAGNITUDE_MAX = 8.0;
 export const MAGNITUDE_MAX_UNLIMITED = 10.0;
 // 上限を外した範囲のMを、改善が頭打ちになるところで止める割合(fitMagnitude参照)。小さいほど、大きなMまで進める。
 const MAGNITUDE_KNEE_FRACTION = 0.10;
+// 上限を外した範囲(M8.0より大きい推定)で、推定Mが上がる速さの上限[M/秒]。観測点が増えて当てはめの曲線が
+// 急に変わると、Mが1回の更新でM8.5→M9.6のように跳ね上がるため、段階的に上げる。下がる時は制限しない。
+const MAGNITUDE_GROWTH_PER_SEC = 0.3;
+
+/**
+ * 上限を外した範囲の、推定Mの上昇の速さを制限する(M8.0以下の分には、制限をかけない)。
+ * prev: 前回表示したM(なければnull)、dtSec: 前回からの経過秒、target: 今回の当てはめの結果。
+ * 戻り値は0.1刻み。目標が前回以下なら、そのまま目標を返す(下げる時は即座に追従)。
+ */
+export function limitMagnitudeGrowth(prev: number | null, dtSec: number, target: number): number {
+  if (prev == null || !Number.isFinite(prev) || target <= prev || target <= MAGNITUDE_MAX) return target;
+  const allowed = Math.max(prev, MAGNITUDE_MAX) + MAGNITUDE_GROWTH_PER_SEC * Math.max(0, dtSec);
+  return Math.round(Math.min(target, allowed) * 10) / 10;
+}
 export function resolveMagnitudeMax(requested?: number | null): number {
   if (typeof requested !== "number" || !Number.isFinite(requested) || requested <= MAGNITUDE_MAX) return MAGNITUDE_MAX;
   return Math.min(MAGNITUDE_MAX_UNLIMITED, Math.round(requested * 10) / 10);
@@ -805,6 +819,84 @@ function epicentralDistances(lat: number, lon: number, detections: { lat: number
   return km;
 }
 
+// 【上限を外した範囲の安定化】M8.0より大きい推定は、震源に近い観測点の震度が飽和して(予測式は、断層の長さで
+// 震源距離が頭打ちになる)、Mを上げても予測がほとんど変わらなくなる。一方、実際の揺れは予測式よりわずかに強く出るため、
+// 誤差は、Mが大きいほど少しずつ小さくなり続け、最小になるのが上限のM10になる(M8.5付近から一気にM10へ上がる)。
+// そこで、M8.0以下の最良の誤差から、全体の最小までの改善のうち、MAGNITUDE_KNEE_FRACTION(10%)の改善しか残らない
+// 最初のMで止める(改善が頭打ちになるM)。M8.0以下が最良の時は、これまでどおり。
+function applyMagnitudeKnee(magnitudeCandidates: number[], sumSqByCandidate: number[], bestMagnitude: number, bestSumSq: number) {
+  if (bestMagnitude <= MAGNITUDE_MAX + 1e-9) return { magnitude: bestMagnitude, sumSq: bestSumSq };
+  let baselineSumSq = Infinity;
+  for (let k = 0; k < magnitudeCandidates.length; k++) {
+    if (magnitudeCandidates[k] <= MAGNITUDE_MAX + 1e-9 && sumSqByCandidate[k] < baselineSumSq) baselineSumSq = sumSqByCandidate[k];
+  }
+  if (!Number.isFinite(baselineSumSq) || baselineSumSq <= bestSumSq) return { magnitude: bestMagnitude, sumSq: bestSumSq };
+  const threshold = bestSumSq + MAGNITUDE_KNEE_FRACTION * (baselineSumSq - bestSumSq);
+  for (let k = 0; k < magnitudeCandidates.length; k++) {
+    if (magnitudeCandidates[k] > MAGNITUDE_MAX + 1e-9 && sumSqByCandidate[k] <= threshold) {
+      return { magnitude: magnitudeCandidates[k], sumSq: sumSqByCandidate[k] };
+    }
+  }
+  return { magnitude: bestMagnitude, sumSq: bestSumSq };
+}
+
+// 気象庁は、震源距離が700km以上離れた観測点を、マグニチュードの計算に使わない。
+const MAGNITUDE_FIT_MAX_HYPO_KM = 700;
+
+/**
+ * 【上限を外した範囲のMの当てはめ】検知した観測点のうち、震源距離700km以内の全観測点で、Mを当てはめる。
+ * 通常のfitMagnitudeは、位置の探索に使う近い50点だけで当てはめるため、M8.0を超える地震では、予測が飽和した
+ * 震源近くの観測点ばかりになり、Mが決まらなくなる(上の applyMagnitudeKnee 参照)。遠い観測点は、
+ * 予測が飽和せず、Mの違いが震度に素直に表れるので、Mを決める手がかりになる。
+ *  ・重みは、全観測点で同じ(近い観測点を重くすると、飽和した観測点が結果を決めてしまうため)。
+ *  ・主要動(S波)がまだ届いていない観測点の震度は、これから上がる途中の値(下限)。予測がそれより高くても、
+ *    誤差にしない(予測が観測を下回る時だけ、誤差にする)。
+ */
+function fitMagnitudeWide(candidate, detections, magnitudeCandidates: number[]) {
+  const km = epicentralDistances(candidate.lat, candidate.lon, detections);
+  const hypo: number[] = [];
+  const observedList: number[] = [];
+  const lowerBound: boolean[] = [];
+  for (let j = 0; j < detections.length; j++) {
+    const d = detections[j];
+    const observed = d.intensity != null ? d.intensity : d.level;
+    if (observed == null) continue;
+    const h = Math.sqrt(km[j] * km[j] + candidate.depthKm * candidate.depthKm);
+    if (h > MAGNITUDE_FIT_MAX_HYPO_KM) continue;
+    hypo.push(h);
+    observedList.push(observed);
+    lowerBound.push(d.sWaveDetectedAt == null);
+  }
+  if (observedList.length < MIN_POINTS_FOR_AMPLITUDE_CHECK) return null;
+
+  let bestMagnitude = magnitudeCandidates[0];
+  let bestSumSq = Infinity;
+  const sumSqByCandidate: number[] = [];
+  for (const m of magnitudeCandidates) {
+    const peakIntensityAt = createPeakIntensityModel(m, candidate.depthKm);
+    let sumSq = 0;
+    for (let i = 0; i < observedList.length; i++) {
+      const diff = peakIntensityAt(hypo[i]) - observedList[i];
+      if (lowerBound[i] && diff > 0) continue; // まだ上がる途中の観測点は、予測が高くても誤差にしない
+      sumSq += diff * diff;
+    }
+    sumSqByCandidate.push(sumSq);
+    if (sumSq < bestSumSq) { bestSumSq = sumSq; bestMagnitude = m; }
+  }
+  const k = applyMagnitudeKnee(magnitudeCandidates, sumSqByCandidate, bestMagnitude, bestSumSq);
+  return { magnitude: k.magnitude, sumSq: k.sumSq };
+}
+
+// 最終のMの当てはめ。上限を外している時は、700km以内の全観測点で当てはめる(fitMagnitudeWide)。
+// 通常時(上限8.0)は、これまでどおり、位置の探索に使った近い観測点だけ(fitMagnitude)。
+function fitMagnitudeFinal(candidate, allDetections, nearDetections, nearWeights) {
+  if (magnitudeMaxActive > MAGNITUDE_MAX + 1e-9) {
+    const wide = fitMagnitudeWide(candidate, allDetections, getFinalMagnitudeCandidates());
+    if (wide) return wide;
+  }
+  return fitMagnitude(candidate, nearDetections, nearWeights, getFinalMagnitudeCandidates());
+}
+
 function fitMagnitude(candidate, detections, detectionWeightById, magnitudeCandidates) {
   const withObserved = [];
   for (let j = 0; j < detections.length; j++) {
@@ -841,26 +933,10 @@ function fitMagnitude(candidate, detections, detectionWeightById, magnitudeCandi
     if (sumSq < bestSumSq) { bestSumSq = sumSq; bestMagnitude = m; }
   }
 
-  // 【上限を外した範囲の安定化】M8.0より大きい推定は、震源に近い観測点の震度が飽和して(予測式は、断層の長さで
-  // 震源距離が頭打ちになる)、Mを上げても予測がほとんど変わらなくなる。一方、実際の揺れは予測式よりわずかに強く出るため、
-  // 誤差は、Mが大きいほど少しずつ小さくなり続け、最小になるのが上限のM10になる(M8.5付近から一気にM10へ上がる)。
-  // そこで、M8.0以下の最良の誤差から、全体の最小までの改善のうち、MAGNITUDE_KNEE_FRACTION(10%)の改善しか残らない
-  // 最初のMで止める(改善が頭打ちになるM)。M8.0以下が最良の時は、これまでどおり。
-  if (extended && bestMagnitude > MAGNITUDE_MAX + 1e-9) {
-    let baselineSumSq = Infinity;
-    for (let k = 0; k < magnitudeCandidates.length; k++) {
-      if (magnitudeCandidates[k] <= MAGNITUDE_MAX + 1e-9 && sumSqByCandidate[k] < baselineSumSq) baselineSumSq = sumSqByCandidate[k];
-    }
-    if (Number.isFinite(baselineSumSq) && baselineSumSq > bestSumSq) {
-      const threshold = bestSumSq + MAGNITUDE_KNEE_FRACTION * (baselineSumSq - bestSumSq);
-      for (let k = 0; k < magnitudeCandidates.length; k++) {
-        if (magnitudeCandidates[k] > MAGNITUDE_MAX + 1e-9 && sumSqByCandidate[k] <= threshold) {
-          bestMagnitude = magnitudeCandidates[k];
-          bestSumSq = sumSqByCandidate[k];
-          break;
-        }
-      }
-    }
+  if (extended) {
+    const k = applyMagnitudeKnee(magnitudeCandidates, sumSqByCandidate, bestMagnitude, bestSumSq);
+    bestMagnitude = k.magnitude;
+    bestSumSq = k.sumSq;
   }
 
   return { magnitude: bestMagnitude, sumSq: bestSumSq };
@@ -1419,7 +1495,7 @@ function estimateEpicenterCore(event, allStations, now, opts) {
   // より細かい候補(FINAL_MAGNITUDE_CANDIDATES)でフィットし直す。1回しか
   // 呼ばないため、探索コストは気にしなくてよい。観測点数が少なすぎる
   // (MIN_POINTS_FOR_AMPLITUDE_CHECK未満)場合はnullになる。
-  const magnitudeFit = fitMagnitude(best, estimationDetections, detectionWeightById, getFinalMagnitudeCandidates());
+  const magnitudeFit = fitMagnitudeFinal(best, detections, estimationDetections, detectionWeightById);
 
   return {
     lat: best.lat,
@@ -1526,16 +1602,21 @@ export class EpicenterEstimator {
       const countChanged = !entry || entry.pointCount !== event.pointCount;
       const revisionDue = !!entry && entry.revision !== event.revision
         && (now - entry.computedAt >= REVISION_RECOMPUTE_MIN_INTERVAL_MS || now < entry.computedAt);
-      let result;
+      // rawResult: 当てはめの結果そのまま(上昇速度の制限をかける前)。キャッシュには、これを残す。
+      let rawResult;
       if (!countChanged && !revisionDue) {
-        result = entry.result;
+        rawResult = entry.rawResult ?? entry.result;
       } else {
-        result = estimateEpicenter(event, allStations, now);
+        rawResult = estimateEpicenter(event, allStations, now);
         entry = {
           pointCount: event.pointCount,
           revision: event.revision,
           computedAt: now,
-          result,
+          result: rawResult,
+          rawResult,
+          // 上昇速度の制限に使う、前回表示したMとその時刻。点数が増えるたびにentryは作り直されるので引き継ぐ。
+          shownMagnitude: entry?.shownMagnitude ?? null,
+          shownAt: entry?.shownAt ?? now,
           stablePos: entry?.stablePos ?? null,
           stableDepthKm: entry?.stableDepthKm ?? null,
           firstStableAt: entry?.firstStableAt ?? now,
@@ -1544,6 +1625,20 @@ export class EpicenterEstimator {
           // (実機のログで、信頼度が点数の増えるたびに鋸歯状に下がっていた原因)。
           uniqueSince: entry?.uniqueSince ?? null,
         };
+      }
+
+      let result = rawResult;
+      if (result && this.magnitudeMax > MAGNITUDE_MAX) {
+        // 上限を外した範囲では、推定Mが上がる速さを制限する(limitMagnitudeGrowth参照)。
+        const shown = limitMagnitudeGrowth(entry.shownMagnitude ?? null, (now - (entry.shownAt ?? now)) / 1000, result.magnitude);
+        entry.shownMagnitude = shown;
+        entry.shownAt = now;
+        if (shown !== result.magnitude) {
+          // 制限で下げた場合、「上限に張り付いた」印は、表示するMには当てはまらないので外す。
+          result = { ...result, magnitude: shown, magnitudeBound: result.magnitudeBound === "high" ? null : result.magnitudeBound, magnitudeAtBound: false };
+        }
+      } else if (entry) {
+        entry.shownMagnitude = null;
       }
 
       if (result) {
@@ -1734,7 +1829,7 @@ function estimateGlobalPass(event, cur, allStations, now) {
   if (firstDistKm == null || firstDistKm <= 0) firstDistKm = NEAR_STATION_FIXED_WEIGHT_RADIUS_KM;
   const near = selectNearestDetections(dets, [{ lat: g.lat, lon: g.lon }], first);
   const nearWeights = new Map(near.map(d => [d.id, weightForDistance(haversineKm(g.lat, g.lon, d.lat, d.lon), firstDistKm)]));
-  const mf = fitMagnitude({ lat: g.lat, lon: g.lon, depthKm: g.depthKm }, near, nearWeights, getFinalMagnitudeCandidates());
+  const mf = fitMagnitudeFinal({ lat: g.lat, lon: g.lon, depthKm: g.depthKm }, dets, near, nearWeights);
   // 【Global Pass後の評価指標の再計算】位置・深さを採用した候補に変えたので、これらに依存する
   // 評価指標(誤差レベル・到達時刻RMS・方位角ギャップ・一意性)も、旧候補(cur)の値を引き継がず、
   // 採用した候補で求め直す。推定位置と評価指標が常に同じ候補に対応するようにするため。
@@ -1800,7 +1895,7 @@ function estimateWidePass(event, allStations, now, r1) {
   if (firstDistKm == null || firstDistKm <= 0) firstDistKm = NEAR_STATION_FIXED_WEIGHT_RADIUS_KM;
   const near = selectNearestDetections(dets, [{ lat: first.lat, lon: first.lon }], first);
   const nearWeights = new Map(near.map(d => [d.id, weightForDistance(haversineKm(first.lat, first.lon, d.lat, d.lon), firstDistKm)]));
-  const mf = fitMagnitude({ lat: r2.lat, lon: r2.lon, depthKm: r2.depthKm }, near, nearWeights, getFinalMagnitudeCandidates());
+  const mf = fitMagnitudeFinal({ lat: r2.lat, lon: r2.lon, depthKm: r2.depthKm }, dets, near, nearWeights);
   const magnitude = mf ? mf.magnitude : r2.magnitude;
   const atBound = mf ? (mf.magnitude <= MAGNITUDE_MIN + 1e-9 || mf.magnitude >= magnitudeMaxActive - 1e-9) : false;
   const bound = mf ? (mf.magnitude <= MAGNITUDE_MIN + 1e-9 ? 'low' : mf.magnitude >= magnitudeMaxActive - 1e-9 ? 'high' : null) : null;
