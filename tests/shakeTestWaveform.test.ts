@@ -6,16 +6,31 @@ import {
   siteAmplification, stableUnit, stationBaselineIntensity, waveValueAt, DEFAULT_FAULT,
 } from "../src/engines/shakeTestWaveform";
 import { computeShakeTestValues, isShakeTestFinished, prepareShakeTest } from "../src/engines/shakeTestSimulation";
+import { setJmaTravelTimeTable, tableFromJSON } from "../src/engines/jmaTravelTime";
 import { stationGrid } from "./helpers";
 
-// WE-Simulatorの式(1.43M − 0.32(M−7.4)² − 2.12log10(R+20) − 0.0042R + 地盤 − 0.95、上限7)と、許容±0.01で一致すること。
-test("最終震度の式: WE-Simulatorの式と一致(M・震源距離・地盤補正・M7.4超の飽和・上限7)", () => {
-  assert.ok(Math.abs(peakIntensityAt(6.0, 50, 0) - 3.5084) < 0.01);
-  assert.ok(Math.abs(peakIntensityAt(7.8, 120, 0.3) - 5.399) < 0.01);
-  assert.equal(peakIntensityAt(9.0, 30, 0), 7);
-  assert.ok(Math.abs(peakIntensityAt(4.0, 10, 0) - 1.5965) < 0.01);
+// 森川・藤原(2013)の計測震度式と、許容±0.01で一致すること(係数は原論文の表から手計算で検算)。
+test("最終震度の式: 森川・藤原(2013)の計測震度式と一致(係数は原論文の表から手計算で検算)", () => {
+  // I = 2*[ a*(Mw'-16)^2 + b*X + c - log10(X + d*10^(0.5*Mw')) + Gd + Gs ]、Mw = Mj-0.171、Mw'<=8.2
+  assert.ok(Math.abs(peakIntensityAt(7.0, 10) - 5.657) < 0.01);
+  assert.ok(Math.abs(peakIntensityAt(7.0, 200) - 2.310) < 0.01);
+  assert.ok(Math.abs(peakIntensityAt(5.0, 20) - 3.043) < 0.01);
+  // Mw'は8.2で頭打ち: M9とM9.5は同じ値になる(巨大地震の飽和)
+  assert.equal(peakIntensityAt(9.0, 10), peakIntensityAt(9.5, 10));
+  // 上限7(軟らかい地盤+至近距離)
+  assert.equal(peakIntensityAt(8.0, 2, { avs30: 100 }), 7);
   // 遠方では0に丸めず、平常値を下回りうる(揺れが届かない観測点を除くため)
-  assert.ok(peakIntensityAt(3.0, 600, 0) < WAVE_BASELINE_INTENSITY + 3);
+  assert.ok(peakIntensityAt(3.0, 600) < WAVE_BASELINE_INTENSITY + 3);
+});
+
+test("最終震度の式: AVS30の浅部地盤補正Gsと、地震タイプで係数が変わる", () => {
+  // Gs = ps*log10(min(Vsmax, AVS30)/350): 軟らかい(150)ほど大きく、硬い(800)ほど小さい。差は約1.1
+  const soft = peakIntensityAt(7.0, 50, { avs30: 150 });
+  const hard = peakIntensityAt(7.0, 50, { avs30: 800 });
+  assert.ok(Math.abs((soft - hard) - 1.10) < 0.05);
+  // プレート内は地殻内より大きく出る(c3が大きい)。プレート間は地殻内とほぼ同じ
+  assert.ok(peakIntensityAt(7.0, 50, { eventType: "intraslab" }) > peakIntensityAt(7.0, 50) + 0.5);
+  assert.ok(Math.abs(peakIntensityAt(7.0, 50, { eventType: "interplate" }) - peakIntensityAt(7.0, 50)) < 0.1);
 });
 
 test("地盤増幅: ARV・AVS30から-0.45〜+0.75。データが無ければ補正なし", () => {
@@ -244,4 +259,68 @@ test("生成器: 既定は現実的なモデル。終了判定は、全観測点
   const simple = prepareShakeTest(quake, stations, { model: "simple" });
   assert.equal([...simple.values()][0].model, undefined);
   assert.ok(computeShakeTestValues(simple, 20000).size > 0);
+});
+
+test("走時: JMA2001走時表が読み込まれていればそちらを使い、無ければ定速に落ちる", () => {
+  const quake = { lat: 35, lon: 138, magnitude: 7, depth: 0 };
+  const stations = [{ id: 1, lat: 35, lon: 138.9 }]; // 震央距離 約82km
+  const clean = { dropoutRate: 0, spikeRate: 0, latency: false as const, residualSigmas: { event: 0, station: 0, within: 0 } };
+  try {
+    // 偽の走時表: P = 震央距離/10 + 深さ*0.1 秒(深さ0なので82km→8.2秒)。定速(震源距離/6.5=12.6秒)と明確に違う値にする
+    setJmaTravelTimeTable(tableFromJSON({
+      distances: [0, 200], depths: [0, 100],
+      pTimesSec: [0, 20, 10, 30], sTimesSec: [0, 36, 18, 54],
+    }));
+    const withTable = prepareRealisticWaves(quake, stations, clean).get(1)!;
+    assert.ok(Math.abs(withTable.pArrivalMs - 8200) < 300, `走時表のP到達を使う: ${withTable.pArrivalMs}`);
+  } finally {
+    setJmaTravelTimeTable(null);
+  }
+  const without = prepareRealisticWaves(quake, stations, clean).get(1)!;
+  assert.ok(Math.abs(without.pArrivalMs - (82.05 / 6.5) * 1000) < 600, `定速にフォールバック: ${without.pArrivalMs}`);
+});
+
+test("欠測・遅延: dropoutRate=1で全点欠測、遅延は到達を後ろへずらす", () => {
+  const quake = { lat: 35, lon: 138, magnitude: 7, depth: 10 };
+  const stations = stationGrid(35, 138, 3, 0.3);
+  const dropped = prepareRealisticWaves(quake, stations, { dropoutRate: 1, spikeRate: 0 });
+  assert.equal(dropped.size, 0);
+  const noLatency = prepareRealisticWaves(quake, stations, { dropoutRate: 0, spikeRate: 0, latency: false });
+  const withLatency = prepareRealisticWaves(quake, stations, { dropoutRate: 0, spikeRate: 0 });
+  assert.equal(withLatency.size, noLatency.size);
+  for (const [id, p] of withLatency) {
+    const diff = p.pArrivalMs - noLatency.get(id)!.pArrivalMs;
+    assert.ok(diff >= 400 && diff <= 3400, `遅延はbase400ms〜上限3000ms+揺らぎの範囲: ${diff}`);
+  }
+});
+
+test("スパイク: P波到達前にも現れ、揺れが届かない観測点にもスパイクだけのプロフィールが付く", () => {
+  const quake = { lat: 35, lon: 138, magnitude: 7, depth: 10 };
+  const near = { id: 1, lat: 35.1, lon: 138 };
+  const per = prepareRealisticWaves(quake, [near], { dropoutRate: 0, spikeRate: 0, latency: false });
+  const prof = per.get(1)!;
+  prof.spike = { startMs: 1000, durationMs: 2000, amp: 2.0 };
+  // P波到達(pArrivalは数秒)より前の、スパイクの山の頂点で値が返る
+  assert.ok(prof.pArrivalMs > 2000);
+  const v = waveValueAt(prof, 2000)!;
+  assert.ok(Math.abs(v - (prof.baseline + 2.0)) < 0.01, `スパイク頂点: ${v}`);
+  // 遠方の観測点(揺れなし)でもスパイク率100%ならプロフィールが付き、ピークは基線のまま
+  const far = { id: 2, lat: 40, lon: 145 };
+  const per2 = prepareRealisticWaves(quake, [far], { dropoutRate: 0, spikeRate: 1, latency: false });
+  const spikeOnly = per2.get(2)!;
+  assert.ok(spikeOnly.spike);
+  assert.equal(spikeOnly.peak, spikeOnly.baseline);
+  const mid = spikeOnly.spike!.startMs + spikeOnly.spike!.durationMs / 2;
+  assert.ok(waveValueAt(spikeOnly, mid)! >= spikeOnly.baseline + spikeOnly.spike!.amp * 0.95);
+});
+
+test("S-net基線: 実況フィードのsourceが伝わり、海底観測点は床に張り付く割合が高い", () => {
+  const quake = { lat: 35, lon: 138, magnitude: 7, depth: 10 };
+  const mk = (source: string) => Array.from({ length: 200 }, (_, i) => ({ id: i + 1, lat: 35 + (i % 20) * 0.05, lon: 138 + Math.floor(i / 20) * 0.05, source }));
+  const opts = { dropoutRate: 0, spikeRate: 0, latency: false as const };
+  const kmoni = prepareRealisticWaves(quake, mk("kmoni"), opts);
+  const snet = prepareRealisticWaves(quake, mk("snet"), opts);
+  const floorFrac = (m: ReadonlyMap<unknown, { baseline: number }>) => [...m.values()].filter((p) => p.baseline === WAVE_BASELINE_INTENSITY).length / m.size;
+  assert.ok(floorFrac(snet) > 0.8, `S-net床割合: ${floorFrac(snet)}`);
+  assert.ok(floorFrac(kmoni) < 0.72, `強震モニタ床割合: ${floorFrac(kmoni)}`);
 });
