@@ -163,3 +163,16 @@ test("実際の観測点: 大きい地震ほど、推定Mも大きい(M8.0→8.7
   console.log("real stations final:", a, b, c);
   assert.ok(a <= b + 1e-9 && b <= c + 1e-9, `${a} ${b} ${c}`);
 });
+
+test("断層の半分より遠い観測点が足りない間は、M8.0を超えない(震源近くの観測点だけで、いきなり巨大地震にしない)", () => {
+  const byDistance = [...detections].sort(
+    (a: any, b: any) => haversineKm(ep.lat, ep.lon, a.lat, a.lon) - haversineKm(ep.lat, ep.lon, b.lat, b.lon),
+  );
+  const run = (dets: any[]) =>
+    (new EpicenterEstimator().updateAll([{ id: 1, detections: dets, pointCount: dets.length, revision: 1 }], stations, now, { magnitudeMax: MAGNITUDE_MAX_UNLIMITED }).get(1) as any)?.magnitude as number;
+  const nearOnly = run(byDistance.slice(0, 10)); // 震源に近い10点だけ(初報の想定)
+  const all = run(detections);                   // 揺れが広がって、遠くの観測点にも届いた
+  console.log("near only:", nearOnly, " all:", all);
+  assert.ok(nearOnly <= 8.0 + 1e-9, `近い観測点だけでは、M8.0を超えない: M${nearOnly}`);
+  assert.ok(all > 8.0, `遠くの観測点まで揺れが届けば、M8.0を超える: M${all}`);
+});
