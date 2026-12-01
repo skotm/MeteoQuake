@@ -1285,6 +1285,16 @@ export default function App() {
           offshore: simGeoRef.current.prefectures
             ? !findPrefectureNameByPoint(simGeoRef.current.prefectures, shakeTestForm.latitude, shakeTestForm.longitude)
             : false,
+          // ノイズ基線: 開始時点の実況値をそのまま各観測点の基線として渡す(その日の実際の
+          // うるささでシミュレーションする)。ただし実際に揺れている最中(最大値2.0以上)に
+          // 開始した場合は、揺れを基線と誤認しないよう渡さない。
+          baselineByStation: (() => {
+            const values = realtimeStream.values;
+            if (!values || values.size === 0) return undefined;
+            let maxLive = -Infinity;
+            for (const v of values.values()) if (v > maxLive) maxLive = v;
+            return maxLive < 2.0 ? new Map(values) : undefined;
+          })(),
           // M6.6以上は、震源を破壊の開始点とする有限断層(小震源に分割)として扱う。
           fault: shakeTestForm.magnitude >= 6.6 ? {
             strikeDeg: Number(shakeTestForm.faultStrike) || 0,
