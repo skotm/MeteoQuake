@@ -17,9 +17,9 @@ for (const d of detections as Array<{ lat: number; lon: number; intensity: numbe
 const event = { id: 1, detections, pointCount: detections.length, revision: 1 };
 const now = T0 + 10_000;
 
-test("既定では、推定Mは8.0で頭打ち(上限に張り付いた印: high)", () => {
+test("既定では、推定Mは8.6で頭打ち(上限に張り付いた印: high)", () => {
   const r: any = new EpicenterEstimator().updateAll([event], stations, now).get(1);
-  assert.equal(r.magnitude, 8.0);
+  assert.equal(r.magnitude, 8.6);
   assert.equal(r.magnitudeBound, "high");
 });
 
@@ -32,22 +32,22 @@ test("上限を外すと(連動シミュレーション)、M8.0より大きい�
 
 test("同じ推定器で上限を切り替えると、古い上限の結果を使い回さない(再計算する)", () => {
   const est = new EpicenterEstimator();
-  assert.equal((est.updateAll([event], stations, now).get(1) as any).magnitude, 8.0);
-  assert.ok((est.updateAll([event], stations, now, { magnitudeMax: 10 }).get(1) as any).magnitude > 8.0);
+  assert.equal((est.updateAll([event], stations, now).get(1) as any).magnitude, 8.6);
+  assert.ok((est.updateAll([event], stations, now, { magnitudeMax: 10 }).get(1) as any).magnitude > 8.6);
   // 外した状態をやめると、既定の上限に戻る
-  assert.equal((est.updateAll([event], stations, now).get(1) as any).magnitude, 8.0);
+  assert.equal((est.updateAll([event], stations, now).get(1) as any).magnitude, 8.6);
 });
 
 test("上限を外した呼び出しの後も、他の推定器(既定の上限)には影響しない", () => {
   new EpicenterEstimator().updateAll([event], stations, now, { magnitudeMax: 10 });
-  assert.equal((new EpicenterEstimator().updateAll([event], stations, now).get(1) as any).magnitude, 8.0);
+  assert.equal((new EpicenterEstimator().updateAll([event], stations, now).get(1) as any).magnitude, 8.6);
 });
 
-test("上限の指定値: 8.0以下・不正は既定の8.0、大きい値は10.0までに制限する", () => {
-  assert.equal(resolveMagnitudeMax(undefined), 8.0);
-  assert.equal(resolveMagnitudeMax(null), 8.0);
-  assert.equal(resolveMagnitudeMax(NaN), 8.0);
-  assert.equal(resolveMagnitudeMax(7.0), 8.0);
+test("上限の指定値: 8.6以下・不正は既定の8.6、大きい値は10.0までに制限する", () => {
+  assert.equal(resolveMagnitudeMax(undefined), 8.6);
+  assert.equal(resolveMagnitudeMax(null), 8.6);
+  assert.equal(resolveMagnitudeMax(NaN), 8.6);
+  assert.equal(resolveMagnitudeMax(7.0), 8.6);
   assert.equal(resolveMagnitudeMax(9.5), 9.5);
   assert.equal(resolveMagnitudeMax(99), 10.0);
 });
@@ -87,19 +87,20 @@ test("上限を外しても、M8.5・M9.0の揺れで、推定Mが一気に上�
   }
 });
 
-test("M8.0の揺れ・上限を外さない場合は、これまでどおり(M8.0を超えない)", () => {
+test("上限を外さない場合は、推定Mは上限(8.6)を超えない", () => {
   const m = estimateOverTime(9.0, null);
-  assert.ok(Math.max(...m) <= 8.0 + 1e-9, m.join(","));
+  assert.ok(Math.max(...m) <= 8.6 + 1e-9, m.join(","));
 });
 
-test("上昇速度の制限: M8.0を超える分だけ、0.3M/秒までしか上がらない。下がる時・M8.0以下は制限しない", () => {
-  assert.equal(limitMagnitudeGrowth(8.5, 1, 9.6), 8.8);      // M8.5→9.6の一気の上昇は、1秒で+0.3まで
-  assert.equal(limitMagnitudeGrowth(8.5, 3.7, 9.6), 9.6);    // 3.7秒かければ到達する
-  assert.equal(limitMagnitudeGrowth(7.9, 1, 9.6), 8.3);      // M8.0より下からは、M8.0を起点に制限する
+test("上昇速度の制限: 上限(8.6)を超える分だけ、0.3M/秒までしか上がらない。下がる時・上限以下は制限しない", () => {
+  assert.equal(limitMagnitudeGrowth(9.0, 1, 9.6), 9.3);      // M9.0→9.6の一気の上昇は、1秒で+0.3まで
+  assert.equal(limitMagnitudeGrowth(9.0, 3.7, 9.6), 9.6);    // 3.7秒かければ到達する
+  assert.equal(limitMagnitudeGrowth(7.9, 1, 9.6), 8.9);      // 上限より下からは、上限(8.6)を起点に制限する
   assert.equal(limitMagnitudeGrowth(9.6, 1, 8.5), 8.5);      // 下がる時は、すぐ追従する
-  assert.equal(limitMagnitudeGrowth(6.0, 1, 7.8), 7.8);      // M8.0以下の分は、これまでどおり制限しない
+  assert.equal(limitMagnitudeGrowth(6.0, 1, 7.8), 7.8);      // 上限以下の分は、制限しない
+  assert.equal(limitMagnitudeGrowth(6.0, 1, 8.6), 8.6);      // 上限ちょうどまでは、制限しない
   assert.equal(limitMagnitudeGrowth(null, 0, 9.6), 9.6);     // 最初の推定は、そのまま
-  assert.equal(limitMagnitudeGrowth(8.5, -5, 9.6), 8.5);     // 時計が戻った(経過が負)場合も、増やさない
+  assert.equal(limitMagnitudeGrowth(9.0, -5, 9.6), 9.0);     // 時計が戻った(経過が負)場合も、増やさない
 });
 
 test("上限を外した推定器: 当てはめが急に大きくなっても、表示するMは段階的に上がる", () => {
@@ -116,8 +117,9 @@ test("上限を外した推定器: 当てはめが急に大きくなっても、
   const m0 = at(small, 0, 1);
   const series = [at(big, 1, 2), at(big, 2, 3), at(big, 3, 4), at(big, 4, 5), at(big, 5, 6)];
   console.log("limit series:", m0, series.join(" "));
-  assert.ok(m0 < 8.3, `最初は小さい推定: ${m0}`);
-  assert.ok(series[0] <= m0 + 0.3 + 1e-9, `1秒後は+0.3まで: ${series[0]}`);
+  assert.ok(m0 < 8.6, `最初は小さい推定(上限以下): ${m0}`);
+  // 上限(8.6)までは一気に上がってよいが、それを超える分は1秒で+0.3まで
+  assert.ok(series[0] <= 8.6 + 0.3 + 1e-9, `1秒後は上限+0.3まで: ${series[0]}`);
   for (let i = 1; i < series.length; i++) assert.ok(series[i] - series[i - 1] <= 0.3 + 1e-9, `毎秒+0.3まで: ${series.join(",")}`);
   assert.ok(series[series.length - 1] >= m0 + 0.5, `最後は大きい推定に追いつく: ${series.join(",")}`);
 });
@@ -171,7 +173,7 @@ test("実際の観測点: 大きい地震ほど、推定Mも大きい(M8.0→8.7
   assert.ok(a <= b + 1e-9 && b <= c + 1e-9, `${a} ${b} ${c}`);
 });
 
-test("断層の半分より遠い観測点が足りない間は、M8.0を超えない(震源近くの観測点だけで、いきなり巨大地震にしない)", () => {
+test("断層の半分より遠い観測点が足りない間は、上限(8.6)を超えない(震源近くの観測点だけで、いきなり巨大地震にしない)", () => {
   const byDistance = [...detections].sort(
     (a: any, b: any) => haversineKm(ep.lat, ep.lon, a.lat, a.lon) - haversineKm(ep.lat, ep.lon, b.lat, b.lon),
   );
@@ -180,6 +182,6 @@ test("断層の半分より遠い観測点が足りない間は、M8.0を超え�
   const nearOnly = run(byDistance.slice(0, 10)); // 震源に近い10点だけ(初報の想定)
   const all = run(detections);                   // 揺れが広がって、遠くの観測点にも届いた
   console.log("near only:", nearOnly, " all:", all);
-  assert.ok(nearOnly <= 8.0 + 1e-9, `近い観測点だけでは、M8.0を超えない: M${nearOnly}`);
-  assert.ok(all > 8.0, `遠くの観測点まで揺れが届けば、M8.0を超える: M${all}`);
+  assert.ok(nearOnly <= 8.6 + 1e-9, `近い観測点だけでは、上限を超えない: M${nearOnly}`);
+  assert.ok(all > 8.6, `遠くの観測点まで揺れが届けば、上限を超える: M${all}`);
 });
