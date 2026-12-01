@@ -842,6 +842,20 @@ function applyMagnitudeKnee(magnitudeCandidates: number[], sumSqByCandidate: num
 
 // 気象庁は、震源距離が700km以上離れた観測点を、マグニチュードの計算に使わない。
 const MAGNITUDE_FIT_MAX_HYPO_KM = 700;
+// 【Mを決める手がかりになる観測点】M8.0を超える候補Mは、その断層の半分(+余裕)より遠く、かつ実際に揺れが届いた
+// 観測点が、これだけ無いと採用しない。断層の内側の観測点は、予測が飽和して、Mが決まらないため。
+// これがないと、巨大地震の初報(震源に近い観測点しか検知していない)で、いきなりM9台が出てしまう。
+// Mが大きい候補ほど、遠くの観測点まで揺れが届かないと採用されないので、Mは、揺れが広がるにつれて段階的に上がる
+// (実際の緊急地震速報も、巨大地震の初期のMは小さめに出て、揺れが広がるにつれて更新される)。
+const MAGNITUDE_FAR_MIN_STATIONS = 8;
+const MAGNITUDE_FAR_MARGIN_KM = 10;
+// 揺れが届いたとみなす最低の震度(主要動のS波が検知されていない観測点でも、これ以上なら届いたとする)。
+const MAGNITUDE_FAR_MIN_INTENSITY = 1.0;
+// 震度の予測式(createPeakIntensityModel)は、地盤増幅度ARV=1.0(基準の地盤)で、観測点ごとの補正をしない。
+// 実際の観測点は、平均すると、基準の地盤より揺れやすい(観測点マスタ4,369点のARV・AVS30から求めた補正の
+// 平均が、計測震度で+0.14)。この分だけ、観測した震度が予測より高く出て、Mが過大になるため、
+// 上限を外した当てはめでは、観測した震度から、この平均を引く。
+const AVERAGE_SITE_AMPLIFICATION = 0.14;
 
 /**
  * 【上限を外した範囲のMの当てはめ】検知した観測点のうち、震源距離700km以内の全観測点で、Mを当てはめる。
@@ -857,15 +871,18 @@ function fitMagnitudeWide(candidate, detections, magnitudeCandidates: number[]) 
   const hypo: number[] = [];
   const observedList: number[] = [];
   const lowerBound: boolean[] = [];
+  const reached: boolean[] = []; // 揺れが実際に届いた観測点か
   for (let j = 0; j < detections.length; j++) {
     const d = detections[j];
-    const observed = d.intensity != null ? d.intensity : d.level;
-    if (observed == null) continue;
+    const observedRaw = d.intensity != null ? d.intensity : d.level;
+    if (observedRaw == null) continue;
+    const observed = observedRaw - AVERAGE_SITE_AMPLIFICATION;
     const h = Math.sqrt(km[j] * km[j] + candidate.depthKm * candidate.depthKm);
     if (h > MAGNITUDE_FIT_MAX_HYPO_KM) continue;
     hypo.push(h);
     observedList.push(observed);
     lowerBound.push(d.sWaveDetectedAt == null);
+    reached.push(d.sWaveDetectedAt != null || observedRaw >= MAGNITUDE_FAR_MIN_INTENSITY);
   }
   if (observedList.length < MIN_POINTS_FOR_AMPLITUDE_CHECK) return null;
 
@@ -873,6 +890,13 @@ function fitMagnitudeWide(candidate, detections, magnitudeCandidates: number[]) 
   let bestSumSq = Infinity;
   const sumSqByCandidate: number[] = [];
   for (const m of magnitudeCandidates) {
+    if (m > MAGNITUDE_MAX + 1e-9) {
+      // 断層の半分より遠く、揺れが届いた観測点が足りない候補Mは、採用しない(誤差を無限大にする)。
+      const halfFaultKm = 0.5 * Math.pow(10, 0.5 * (m - 0.171) - 1.85);
+      let far = 0;
+      for (let i = 0; i < hypo.length; i++) if (reached[i] && hypo[i] > halfFaultKm + MAGNITUDE_FAR_MARGIN_KM) far++;
+      if (far < MAGNITUDE_FAR_MIN_STATIONS) { sumSqByCandidate.push(Infinity); continue; }
+    }
     const peakIntensityAt = createPeakIntensityModel(m, candidate.depthKm);
     let sumSq = 0;
     for (let i = 0; i < observedList.length; i++) {

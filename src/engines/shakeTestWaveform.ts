@@ -13,6 +13,15 @@
  * 震源推定(epicenterEstimation.ts)が使う距離減衰式・走時(shakeTestSimulation.tsのcalcPeakIntensity、
  * P_WAVE_SPEED_KM_S/S_WAVE_SPEED_KM_S)は変更しない。テスト波形だけを現実的にすることで、推定が
  * 「実際とは少し違うモデル」で解くことになり、実際の運用に近い誤差が出る(これが狙い)。
+ *
+ * 【残差とノイズ基線(実データに寄せた追加)】
+ *  - 最終震度の残差は、GMPEの残差分解にならって3成分に分ける(イベント項=その地震全体の
+ *    一様な偏り、観測点項=地盤補正で説明できない観測点ごとの癖(地震が変わっても固定)、
+ *    都度項=地震×観測点ごとの揺らぎ)。合計σは計測震度で約0.52(下の定数参照)。
+ *    以前は観測点固定の±0.1一様分布だけで、実運用よりはるかに綺麗に決まって見えていた。
+ *  - 平常時の値(ノイズ基線)は観測点ごとに違う。実況スナップショット(静穏時、全1,727点)では
+ *    床(-3.0)に張り付くのは63%だけで、18%は-2以上・最大0.4まで上がる。S-netは静かで
+ *    89%が床付近。この分布に合わせて観測点ごとに基線を持たせる(stationBaselineIntensity)。
  */
 
 // ── WE-Simulatorに合わせた定数 ──
@@ -37,6 +46,25 @@ const TAIL_SLOW_SCALE = 3.5;
 // 揺れが届く前の平常値(shindoColorScale.tsの配色スケール下限に合わせる)
 export const WAVE_BASELINE_INTENSITY = -3.0;
 
+// ── 残差の3成分(計測震度単位のσ) ──
+// GMPE(司・翠川、森川・藤原など)の残差分解で典型的な大きさを、log10(PGV)のσから
+// 計測震度へ換算(震度 ≒ 1.72 × log10(PGV) の傾き)して丸めた値。
+// 合計σ = sqrt(0.25² + 0.30² + 0.35²) ≒ 0.52。
+export const RESIDUAL_EVENT_SIGMA = 0.25;   // イベント項: その地震の全観測点に共通の偏り
+export const RESIDUAL_STATION_SIGMA = 0.30; // 観測点項: 観測点ごとに固定の癖
+export const RESIDUAL_WITHIN_SIGMA = 0.35;  // 都度項: 地震×観測点ごとの揺らぎ
+// 残差は±3σで頭打ちにする(外れ値で震度が跳ねすぎないように)。
+const RESIDUAL_CLAMP_SIGMA = 3;
+
+// ── ノイズ基線の分布(実況スナップショット静穏時1,727点の実測に合わせた値) ──
+// 床(-3.0)に張り付く割合と、床から浮く場合の浮き幅(指数分布の平均・上限)。
+const BASELINE_FLOOR_FRACTION = 0.61;        // 強震モニタ: 実測0.607
+const BASELINE_OFFSET_MEAN = 1.05;           // 強震モニタ: 実測平均1.05
+const BASELINE_OFFSET_MAX = 3.4;             // 強震モニタ: 実測最大3.4(基線の最大は0.4)
+const BASELINE_FLOOR_FRACTION_SNET = 0.89;   // S-net: 実測0.887(海底は静か)
+const BASELINE_OFFSET_MEAN_SNET = 0.4;       // S-net: 実測平均0.37
+const BASELINE_OFFSET_MAX_SNET = 1.5;        // S-net: 実測最大1.5
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const smooth = (x: number) => { const t = clamp(x, 0, 1); return t * t * (3 - 2 * t); };
 
@@ -45,6 +73,56 @@ export function stableUnit(key: string): number {
   let h = 2166136261;
   for (let i = 0; i < key.length; i++) { h ^= key.charCodeAt(i); h = Math.imul(h, 16777619); }
   return (h >>> 0) / 4294967296;
+}
+
+// 2つの[0,1)から標準正規分布の値を1つ作る(Box-Muller)。±3で頭打ち。
+function stableGaussian(keyA: string, keyB: string): number {
+  const u1 = Math.max(stableUnit(keyA), 1e-9);
+  const u2 = stableUnit(keyB);
+  const g = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+  return clamp(g, -RESIDUAL_CLAMP_SIGMA, RESIDUAL_CLAMP_SIGMA);
+}
+
+/** 残差の3成分。prepareRealisticWavesが地震・観測点ごとに決める(同じ入力なら毎回同じ)。 */
+export interface ResidualTerms { event: number; station: number; within: number }
+
+/**
+ * 残差の3成分を求める。
+ *  - event: seed(地震)だけで決まる。全観測点に同じ値が乗り、その地震全体が強め/弱めに出る。
+ *  - station: 観測点だけで決まる。地震が変わっても同じ観測点には同じ癖が残る。
+ *  - within: seed×観測点で決まる。その組み合わせ限りの揺らぎ。
+ * sigmasで各σ(計測震度単位)を差し替えられる(0にすればその成分は消える)。
+ */
+export function residualTerms(
+  seed: string, stationId: number | string,
+  sigmas: { event?: number; station?: number; within?: number } = {},
+): ResidualTerms {
+  const id = String(stationId);
+  const term = (g: number, sigma: number | undefined, fallback: number) => {
+    const v = g * (sigma ?? fallback);
+    return v === 0 ? 0 : v; // -0を0にそろえる
+  };
+  return {
+    event: term(stableGaussian(`${seed}:ev1`, `${seed}:ev2`), sigmas.event, RESIDUAL_EVENT_SIGMA),
+    station: term(stableGaussian(`${id}:s2s1`, `${id}:s2s2`), sigmas.station, RESIDUAL_STATION_SIGMA),
+    within: term(stableGaussian(`${seed}:${id}:w1`, `${seed}:${id}:w2`), sigmas.within, RESIDUAL_WITHIN_SIGMA),
+  };
+}
+
+/**
+ * 観測点のノイズ基線(平常時の震度相当値)。実況スナップショットの静穏時分布に合わせ、
+ * 多くの観測点は床(-3.0)だが、一部は恒常的に浮いている。観測点ごとに固定(毎回同じ)。
+ * source が "snet" の観測点は海底で静かなため、浮く割合・幅ともに小さい。
+ */
+export function stationBaselineIntensity(stationId: number | string, source?: string | null): number {
+  const id = String(stationId);
+  const snet = source === "snet";
+  const floorFraction = snet ? BASELINE_FLOOR_FRACTION_SNET : BASELINE_FLOOR_FRACTION;
+  if (stableUnit(`${id}:base`) < floorFraction) return WAVE_BASELINE_INTENSITY;
+  const mean = snet ? BASELINE_OFFSET_MEAN_SNET : BASELINE_OFFSET_MEAN;
+  const max = snet ? BASELINE_OFFSET_MAX_SNET : BASELINE_OFFSET_MAX;
+  const offset = Math.min(-Math.log(1 - stableUnit(`${id}:baseOff`)) * mean, max);
+  return WAVE_BASELINE_INTENSITY + offset;
 }
 
 function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -176,6 +254,8 @@ export interface WaveProfile {
   fluctPeriodMs: number;
   noiseAmp: number;      // 観測点ごとの小さな揺らぎ
   noisePhase1: number; noisePhase2: number; noisePeriod1Ms: number; noisePeriod2Ms: number;
+  baseline: number;      // この観測点のノイズ基線(平常時の値。既定はWAVE_BASELINE_INTENSITY)
+  residual: ResidualTerms; // 最終震度に乗った残差の内訳(検証・表示用)
 }
 
 export interface WaveInput {
@@ -187,6 +267,9 @@ export interface WaveInput {
   sLastSec: number;        // 最も遅い小震源のS波到達(有限断層の継続時間の延長に使う)
   site: { arv?: number; avs?: number } | null;
   offshore: boolean;
+  baseline?: number;        // ノイズ基線の上書き(省略時はstationBaselineIntensityで決める)
+  source?: string | null;   // 観測点の種別("snet"等。基線の分布を変える)
+  residual?: ResidualTerms; // 残差(省略時は残差なし。prepareRealisticWavesは必ず計算して渡す)
 }
 
 // 観測点1つ分の波形パラメータを作る。揺れが届かない観測点(最終震度が平常値以下)はnull。
@@ -194,10 +277,13 @@ export function buildWaveProfile(input: WaveInput): WaveProfile | null {
   const { stationId, magnitude: M, hypoKm, site } = input;
   const u = (k: string) => stableUnit(`${stationId}:${k}`);
   const siteAmp = siteAmplification(site);
-  // 観測点ごとの、式では説明できない揺れのばらつき(±0.1程度)。同じ観測点なら毎回同じ。
-  const scatter = (u("peak") - 0.5) * 0.2;
-  const peak = Math.min(peakIntensityAt(M, hypoKm, siteAmp) + scatter, 7);
-  if (peak <= WAVE_BASELINE_INTENSITY) return null;
+  // 式では説明できない揺れのばらつきは、残差の3成分(イベント項+観測点項+都度項)で与える。
+  // 以前の「観測点固定の±0.1一様分布」は観測点項の一部でしかなく、実測の残差(σ≒0.52)より大幅に小さかった。
+  const residual: ResidualTerms = input.residual ?? { event: 0, station: 0, within: 0 };
+  const baseline = input.baseline ?? stationBaselineIntensity(stationId, input.source);
+  const peak = Math.min(peakIntensityAt(M, hypoKm, siteAmp) + residual.event + residual.station + residual.within, 7);
+  // 届かない観測点の判定は、その観測点自身の基線と比べる(基線が高い観測点では弱い揺れはノイズに埋もれる)。
+  if (peak <= baseline) return null;
 
   const avs = site?.avs;
   const soft = Number.isFinite(avs) && (avs as number) > 0 ? clamp((420 - (avs as number)) / 360, -0.28, 0.45) : 0;
@@ -225,8 +311,8 @@ export function buildWaveProfile(input: WaveInput): WaveProfile | null {
     * intensityFactor * (input.offshore ? 1.2 : 1);
   const strongMs = durationSec * 1000 * 0.3;   // ピーク付近の強い揺れが続く時間
   const tailMs = (durationSec * 1000) / 3.2;   // その後の減衰の時間スケール(大きな揺れほど、収まるまでが長い)
-  // 終了: 平常値との差が約0.4まで戻った時(2成分のうち遅い成分で見積もる)。揺れが大きいほど、そこまで戻るのに長くかかる。
-  const endEnv = clamp(0.4 / (peak - WAVE_BASELINE_INTENSITY), 0.005, 0.1);
+  // 終了: 自分の基線との差が約0.4まで戻った時(2成分のうち遅い成分で見積もる)。揺れが大きいほど、そこまで戻るのに長くかかる。
+  const endEnv = clamp(0.4 / (peak - baseline), 0.005, 0.1);
   const endMs = sArrivalMs + riseMs + strongMs + tailMs * TAIL_SLOW_SCALE * Math.log(TAIL_SLOW_WEIGHT / endEnv);
 
   return {
@@ -235,16 +321,19 @@ export function buildWaveProfile(input: WaveInput): WaveProfile | null {
     surge: 0.84 + 0.13 * u("surge"),
     fluctAmp: 0.025 + 0.008 * clamp(M - 5, 0, 3) + (input.offshore ? 0.01 : 0),
     fluctPeriodMs: 2500 + 3500 * u("fp"),
-    noiseAmp: 0.03,
+    // 平常時の揺らぎは、基線が高い(=普段からうるさい)観測点ほど大きい。
+    noiseAmp: 0.03 + 0.05 * Math.max(0, baseline - WAVE_BASELINE_INTENSITY),
     noisePhase1: u("n1") * 2 * Math.PI, noisePhase2: u("n2") * 2 * Math.PI,
     noisePeriod1Ms: 3000 + 4000 * u("np1"), noisePeriod2Ms: 900 + 1400 * u("np2"),
+    baseline,
+    residual,
   };
 }
 
 // 経過時間(ms)での観測点の値。P波がまだ届いていなければundefined(=データなし)。
 export function waveValueAt(st: WaveProfile, elapsedMs: number): number | undefined {
   if (elapsedMs < st.pArrivalMs) return undefined;
-  const base = WAVE_BASELINE_INTENSITY;
+  const base = st.baseline ?? WAVE_BASELINE_INTENSITY;
   const noise = st.noiseAmp * (
     0.6 * Math.sin((2 * Math.PI * elapsedMs) / st.noisePeriod1Ms + st.noisePhase1) +
     0.4 * Math.sin((2 * Math.PI * elapsedMs) / st.noisePeriod2Ms + st.noisePhase2)
@@ -287,14 +376,20 @@ export interface RealisticOptions {
   fault?: FaultSpec | null;                                         // M6.6以上で有効
   siteLookup?: ((lat: number, lon: number) => SiteValue | null) | null; // 観測点の地盤値
   offshore?: boolean;                                               // 震央が海域か(継続時間を延ばす)
+  seed?: string;                                                    // 地震の種(残差のイベント項・都度項を決める。省略時は震源情報から作る)
+  residualSigmas?: { event?: number; station?: number; within?: number }; // 残差σの差し替え(全て0で残差なし)
+  baselineByStation?: Map<number | string, number> | null;          // 観測点ごとのノイズ基線の実値(あれば優先)
+  noiseBaseline?: boolean;                                          // falseで基線を全点一律-3.0に戻す(較正・回帰テスト用)
 }
 
 export function prepareRealisticWaves(
   quake: { lat: number; lon: number; magnitude: number; depth: number },
-  stations: { id: number | string; lat: number; lon: number }[],
+  stations: { id: number | string; lat: number; lon: number; source?: string | null }[],
   options: RealisticOptions = {},
 ): Map<number | string, WaveProfile> {
   const samples = faultSamples(quake, options.fault ?? null);
+  // 地震の種: 同じ震源情報なら同じ残差(再現性)、震源が変わればイベント項・都度項も変わる。
+  const seed = options.seed ?? `q:${quake.lat.toFixed(4)},${quake.lon.toFixed(4)},${quake.magnitude},${quake.depth}`;
   const out = new Map<number | string, WaveProfile>();
   for (const s of stations) {
     let hypoMin = Infinity, pMin = Infinity, sMin = Infinity, sMax = -Infinity;
@@ -308,9 +403,15 @@ export function prepareRealisticWaves(
       sMax = Math.max(sMax, tS);
     }
     const site = options.siteLookup ? options.siteLookup(s.lat, s.lon) : null;
+    const baselineOverride = options.baselineByStation?.get(s.id);
     const profile = buildWaveProfile({
       stationId: s.id, magnitude: quake.magnitude, hypoKm: hypoMin,
       pSec: pMin, sSec: sMin, sLastSec: sMax, site, offshore: options.offshore === true,
+      residual: residualTerms(seed, s.id, options.residualSigmas ?? {}),
+      baseline: baselineOverride != null
+        ? clamp(baselineOverride, WAVE_BASELINE_INTENSITY, 1)
+        : options.noiseBaseline === false ? WAVE_BASELINE_INTENSITY : undefined,
+      source: s.source ?? null,
     });
     if (profile) out.set(s.id, profile);
   }
