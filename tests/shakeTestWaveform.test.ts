@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  WAVE_BASELINE_INTENSITY, buildSiteLookup, faultSamples, peakIntensityAt, prepareRealisticWaves, ruptureLengthKm,
-  siteAmplification, stableUnit, waveValueAt, DEFAULT_FAULT,
+  RESIDUAL_EVENT_SIGMA, RESIDUAL_STATION_SIGMA, RESIDUAL_WITHIN_SIGMA,
+  WAVE_BASELINE_INTENSITY, buildSiteLookup, faultSamples, peakIntensityAt, prepareRealisticWaves, residualTerms, ruptureLengthKm,
+  siteAmplification, stableUnit, stationBaselineIntensity, waveValueAt, DEFAULT_FAULT,
 } from "../src/engines/shakeTestWaveform";
 import { computeShakeTestValues, isShakeTestFinished, prepareShakeTest } from "../src/engines/shakeTestSimulation";
 import { stationGrid } from "./helpers";
@@ -145,10 +146,11 @@ test("波形: 遠い観測点ほどS波の立ち上がりが長く、Mが大き�
 });
 
 test("地盤: 柔らかく増幅の大きい地盤の観測点は、同じ距離でも震度が大きい", () => {
-  const sts = [{ id: 1, lat: 36.5, lon: 139.7 }, { id: 2, lat: 36.5, lon: 139.7 }];
-  const soft = prepareRealisticWaves(quake, [sts[0]], { siteLookup: () => ({ arv: 2.0, avs: 150, distKm: 1 }) });
-  const hard = prepareRealisticWaves(quake, [sts[1]], { siteLookup: () => ({ arv: 0.7, avs: 700, distKm: 1 }) });
-  assert.ok(soft.get(1)!.peak > hard.get(2)!.peak + 0.4);
+  // 同じ観測点idで比べ、残差・基線の影響を揃えたうえで地盤だけの差を見る
+  const st = { id: 1, lat: 36.5, lon: 139.7 };
+  const soft = prepareRealisticWaves(quake, [st], { siteLookup: () => ({ arv: 2.0, avs: 150, distKm: 1 }) });
+  const hard = prepareRealisticWaves(quake, [st], { siteLookup: () => ({ arv: 0.7, avs: 700, distKm: 1 }) });
+  assert.ok(soft.get(1)!.peak > hard.get(1)!.peak + 0.4);
 });
 
 test("揺れが届かない観測点(最終震度が平常値以下)は、データなしとして扱う。弱い地震で全国に広がらない", () => {
@@ -164,6 +166,70 @@ test("有限断層(M7.5): 断層の延長上にある観測点では、小震源
   assert.ok(fault.get(7)!.endMs - fault.get(7)!.sArrivalMs > point.get(7)!.endMs - point.get(7)!.sArrivalMs);
   assert.ok(fault.get(7)!.sArrivalMs < point.get(7)!.sArrivalMs + 1000); // 近い小震源が先に着く
   assert.ok(fault.get(7)!.peak >= point.get(7)!.peak - 0.01); // 断層上では、点震源より近い距離で評価される
+});
+
+test("残差: 3成分の役割(イベント項は全点共通・観測点項は地震が変わっても固定・都度項は組み合わせ限り)", () => {
+  const a = residualTerms("seed-A", 42);
+  const b = residualTerms("seed-A", 43);
+  assert.equal(a.event, b.event, "イベント項は同じ地震の全観測点で共通");
+  const c = residualTerms("seed-B", 42);
+  assert.equal(a.station, c.station, "観測点項は地震が変わっても同じ観測点で固定");
+  assert.notEqual(a.event, c.event, "イベント項は地震ごとに変わる");
+  assert.notEqual(a.within, c.within, "都度項は地震×観測点の組み合わせで変わる");
+  const zero = residualTerms("seed-A", 42, { event: 0, station: 0, within: 0 });
+  assert.deepEqual(zero, { event: 0, station: 0, within: 0 });
+});
+
+test("残差: 大量サンプルでの各成分のばらつきが、設定したσと合う(合計σ≒0.52)", () => {
+  const sd = (xs: number[]) => { const m = xs.reduce((p, q) => p + q, 0) / xs.length; return Math.sqrt(xs.reduce((p, q) => p + (q - m) ** 2, 0) / xs.length); };
+  const N = 2000;
+  const ev: number[] = [], st: number[] = [], wi: number[] = [];
+  for (let i = 0; i < N; i++) {
+    ev.push(residualTerms(`seed-${i}`, 1).event);
+    const r = residualTerms("seed-fixed", i + 1);
+    st.push(r.station); wi.push(r.within);
+  }
+  assert.ok(Math.abs(sd(ev) - RESIDUAL_EVENT_SIGMA) < 0.05, `イベント項σ=${sd(ev).toFixed(2)}`);
+  assert.ok(Math.abs(sd(st) - RESIDUAL_STATION_SIGMA) < 0.05, `観測点項σ=${sd(st).toFixed(2)}`);
+  assert.ok(Math.abs(sd(wi) - RESIDUAL_WITHIN_SIGMA) < 0.05, `都度項σ=${sd(wi).toFixed(2)}`);
+});
+
+test("残差: イベント項だけを効かせると、地震ごとのピークのずれが全観測点で同じ量になる", () => {
+  const opt = (seed: string) => ({ seed, residualSigmas: { event: RESIDUAL_EVENT_SIGMA, station: 0, within: 0 }, noiseBaseline: false });
+  const a = prepareRealisticWaves(quake, stations, opt("event-A"));
+  const b = prepareRealisticWaves(quake, stations, opt("event-B"));
+  const diffs = [...a.keys()].filter(id => b.has(id)).map(id => a.get(id)!.peak - b.get(id)!.peak);
+  assert.ok(diffs.length > 10);
+  assert.ok(Math.max(...diffs) - Math.min(...diffs) < 1e-9, "ずれは全点で一様");
+});
+
+test("残差: 全成分0+基線一律なら、ピークは式の値そのもの(較正・回帰用)", () => {
+  const clean = prepareRealisticWaves(quake, stations, { residualSigmas: { event: 0, station: 0, within: 0 }, noiseBaseline: false });
+  for (const [, w] of clean) assert.equal(w.baseline, WAVE_BASELINE_INTENSITY);
+  assert.ok(clean.size > 0);
+});
+
+test("ノイズ基線: 実況スナップショットの静穏時分布と合う(床の割合・最大・S-netは静か)", () => {
+  const N = 2000;
+  const land: number[] = [], snet: number[] = [];
+  for (let i = 1; i <= N; i++) { land.push(stationBaselineIntensity(i)); snet.push(stationBaselineIntensity(i, "snet")); }
+  const floor = (xs: number[]) => xs.filter(v => v === WAVE_BASELINE_INTENSITY).length / xs.length;
+  assert.ok(Math.abs(floor(land) - 0.61) < 0.05, `陸の床割合=${floor(land).toFixed(2)}(実測0.607)`);
+  assert.ok(Math.abs(floor(snet) - 0.89) < 0.05, `S-netの床割合=${floor(snet).toFixed(2)}(実測0.887)`);
+  assert.ok(Math.max(...land) <= 0.4 + 1e-9, "陸の基線の最大は実測どおり0.4");
+  assert.ok(Math.max(...snet) <= -1.5 + 1e-9, "S-netの基線の最大は実測どおり-1.5");
+  // 同じ観測点なら毎回同じ基線
+  assert.equal(stationBaselineIntensity(7), stationBaselineIntensity(7));
+});
+
+test("ノイズ基線: 実値の上書き(baselineByStation)が効き、波形は自分の基線へ戻る", () => {
+  const sts = [{ id: 5, lat: 36.02, lon: 139.72 }];
+  const waves = prepareRealisticWaves(quake, sts, { baselineByStation: new Map([[5, -1.2]]) });
+  const w = waves.get(5)!;
+  assert.equal(w.baseline, -1.2);
+  const late = waveValueAt(w, w.endMs)!;
+  assert.ok(Math.abs(late - (-1.2)) < 0.6, `終了時は自分の基線近くに戻る(${late})`);
+  assert.ok(w.noiseAmp > 0.03, "基線が高い観測点ほど平常時の揺らぎが大きい");
 });
 
 test("生成器: 既定は現実的なモデル。終了判定は、全観測点が平常値に戻るまで。簡易モデルも選べる", () => {
