@@ -89,10 +89,10 @@ export function buildEpicenterLabelText(depthKm, magnitude) {
   return `${line1}\n${line2}`;
 }
 
-// 推定Mが探索範囲(3.0〜8.0)の端に張り付いているとき(magnitudeBound: 'low'/'high')、
+// 推定Mが探索範囲(3.0〜8.6)の端に張り付いているとき(magnitudeBound: 'low'/'high')、
 // 端に張り付いた値は、その値そのものではないので、Mの値の後ろに、二重のシェブロンの矢印を
 // 描いて区別する。
-//   'high' → 上向き(▲▲)= M8.0以上の大規模な地震
+//   'high' → 上向き(▲▲)= M8.6以上の大規模な地震
 //   'low'  → 下向き(▼▼)= M3.0以下の弱い地震
 // 矢印は、フォントの文字(⇡⇣など)ではなく、SVGのパスデータをCanvasで描く図形にしている。
 // 端末のフォントに、その文字が無いと、□(豆腐)になるため。
