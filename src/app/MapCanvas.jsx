@@ -153,7 +153,7 @@ export function MapCanvas({
   // 揺れ検知(shakeDetectionEnabled)自体がOFFの間は、推定に使う揺れ検知
   // イベントが発生しないため実質的に動作しない。
   epicenterEstimationEnabled = false,
-  epicenterMagnitudeUnlimited = false, // 緊急地震速報との連動シミュレーション中は、震源推定のMの上限をMAGNITUDE_MAX_UNLIMITED(現在は通常と同じ8.6)にする
+  epicenterMagnitudeUnlimited = false, // 緊急地震速報との連動シミュレーション中は、震源推定のMの上限をMAGNITUDE_MAX_UNLIMITED(8.6)まで広げる
   // グリッド(セル)方式の揺れ検知(gridDetection.ts)のON/OFFと、セル枠の表示のON/OFF。
   // 既存の揺れ検知とは独立に動き、併用して比較できる。
   gridDetectionEnabled = false,

@@ -280,10 +280,10 @@ const CALIBRATION_MAGNITUDE_CANDIDATES = [3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0
 // 選ばれた1つの候補震源についてだけ、ユーザーへ表示する推定マグニチュード
 // を求める際は、探索コストを気にする必要が無い(1回しか呼ばない)ため、
 // より細かい0.1刻みの候補で評価し直す。
-// 【表示する推定Mの範囲】3.0〜8.6(0.1刻み)。下限3.0は変えない方針(ユーザーの判断)。
+// 【表示する推定Mの範囲】通常は3.0〜8.0(0.1刻み)。EEW連動時のみ8.6まで広げる(下記)。下限3.0は変えない方針(ユーザーの判断)。
 // 範囲の端に張り付いたときは、その値そのものではなく「それ以下/以上」を意味する。
 //  - 下限(M3.0): 弱い地震(M3.0以下)。表示側で、下向きの二重シェブロン(▼▼)を描く。
-//  - 上限(M8.6): 大規模な地震(M8.6以上)。表示側で、上向きの二重シェブロン(▲▲)を描く。
+//  - 上限(通常8.0/連動時8.6): 大規模な地震(上限以上)。表示側で、上向きの二重シェブロン(▲▲)を描く。
 //  (magnitudeBound。shakeMapLayers.jsのmagnitudeArrowDirection・drawEpicenterLabelCanvas参照)
 // 【参考: 範囲を広げて試した結果】リアルタイムのリプレイ(実データ)で、探索範囲を
 // 0.0〜10.0に広げて、気象庁のMと比べた。東北沖(M9.0)は8.0で頭打ちになり、広げると8.3に
@@ -291,22 +291,23 @@ const CALIBRATION_MAGNITUDE_CANDIDATES = [3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0
 // Mより1.5〜2.7低くなった(使っている減衰式の司・翠川1999は、M5.8未満では適用範囲外)。
 // 下限で頭打ちにした値(3.0)の方が気象庁のMに近い(3地震の平均絶対誤差は、下限3.0で
 // 0.83、2.0で1.17、下限なしで1.97)ので、下限は3.0のままが妥当。
-// 【上限の変更】2026-12-01、ユーザーの指示で上限を8.0から8.6に上げて試すことになった(下限3.0は据え置き)。
-// 上限を外す場合(EEW連動)の天井も、MAGNITUDE_MAX_UNLIMITED(現在は通常上限と同じ8.6)。
+// 【上限の分離】2026-12-01、上限を一律8.6に上げる案をシミュレーションで検証した結果、通常の当てはめ
+// (近い50点)は近い点の震度飽和で上限に張り付いて悪化したため、通常上限は8.0に戻し、8.6は連動時に
+// wide fit(700km以内の全点・遠方ゲート・knee付き)でのみ使う分離にした(下限3.0は据え置き)。
 const MAGNITUDE_MIN = 3.0;
-const MAGNITUDE_MAX = 8.6;
+const MAGNITUDE_MAX = 8.0;
 // 【上限を外す場合】緊急地震速報との連動シミュレーション(検知テスト)の間だけ、上限をこの値まで広げる。
-// 2026-12-01、ユーザーの指示で、この値も通常の上限と同じ8.6になった(連動時も8.6止まり)。
-// 通常は上の方針(3.0〜8.6)のまま。updateAll()のopts.magnitudeMaxで指定する(resolveMagnitudeMax参照)。
+// 広げた分(8.0超)は、近い点だけの通常の当てはめではなくwide fitで当てる(上限の分離の項を参照)。
+// 通常は上の方針(3.0〜8.0)のまま。updateAll()のopts.magnitudeMaxで指定する(resolveMagnitudeMax参照)。
 export const MAGNITUDE_MAX_UNLIMITED = 8.6;
 // 上限を外した範囲のMを、改善が頭打ちになるところで止める割合(fitMagnitude参照)。小さいほど、大きなMまで進める。
 const MAGNITUDE_KNEE_FRACTION = 0.10;
-// 上限を外した範囲(M8.6より大きい推定)で、推定Mが上がる速さの上限[M/秒]。観測点が増えて当てはめの曲線が
+// 上限を外した範囲(M8.0より大きい推定)で、推定Mが上がる速さの上限[M/秒]。観測点が増えて当てはめの曲線が
 // 急に変わると、Mが1回の更新でM8.5→M9.6のように跳ね上がるため、段階的に上げる。下がる時は制限しない。
 const MAGNITUDE_GROWTH_PER_SEC = 0.3;
 
 /**
- * 上限を外した範囲の、推定Mの上昇の速さを制限する(M8.6以下の分には、制限をかけない)。
+ * 上限を外した範囲の、推定Mの上昇の速さを制限する(M8.0以下の分には、制限をかけない)。
  * prev: 前回表示したM(なければnull)、dtSec: 前回からの経過秒、target: 今回の当てはめの結果。
  * 戻り値は0.1刻み。目標が前回以下なら、そのまま目標を返す(下げる時は即座に追従)。
  */
@@ -822,11 +823,11 @@ function epicentralDistances(lat: number, lon: number, detections: { lat: number
   return km;
 }
 
-// 【上限を外した範囲の安定化】上限(8.6)より大きい推定は、震源に近い観測点の震度が飽和して(予測式は、断層の長さで
+// 【上限を外した範囲の安定化】M8.0より大きい推定は、震源に近い観測点の震度が飽和して(予測式は、断層の長さで
 // 震源距離が頭打ちになる)、Mを上げても予測がほとんど変わらなくなる。一方、実際の揺れは予測式よりわずかに強く出るため、
 // 誤差は、Mが大きいほど少しずつ小さくなり続け、最小になるのが上限のM10になる(M8.5付近から一気にM10へ上がる)。
-// そこで、上限以下の最良の誤差から、全体の最小までの改善のうち、MAGNITUDE_KNEE_FRACTION(10%)の改善しか残らない
-// 最初のMで止める(改善が頭打ちになるM)。上限以下が最良の時は、これまでどおり。
+// そこで、M8.0以下の最良の誤差から、全体の最小までの改善のうち、MAGNITUDE_KNEE_FRACTION(10%)の改善しか残らない
+// 最初のMで止める(改善が頭打ちになるM)。M8.0以下が最良の時は、これまでどおり。
 function applyMagnitudeKnee(magnitudeCandidates: number[], sumSqByCandidate: number[], bestMagnitude: number, bestSumSq: number) {
   if (bestMagnitude <= MAGNITUDE_MAX + 1e-9) return { magnitude: bestMagnitude, sumSq: bestSumSq };
   let baselineSumSq = Infinity;
@@ -845,7 +846,7 @@ function applyMagnitudeKnee(magnitudeCandidates: number[], sumSqByCandidate: num
 
 // 気象庁は、震源距離が700km以上離れた観測点を、マグニチュードの計算に使わない。
 const MAGNITUDE_FIT_MAX_HYPO_KM = 700;
-// 【Mを決める手がかりになる観測点】上限を超える候補Mは、その断層の半分(+余裕)より遠く、かつ実際に揺れが届いた
+// 【Mを決める手がかりになる観測点】M8.0を超える候補Mは、その断層の半分(+余裕)より遠く、かつ実際に揺れが届いた
 // 観測点が、これだけ無いと採用しない。断層の内側の観測点は、予測が飽和して、Mが決まらないため。
 // これがないと、巨大地震の初報(震源に近い観測点しか検知していない)で、いきなりM9台が出てしまう。
 // Mが大きい候補ほど、遠くの観測点まで揺れが届かないと採用されないので、Mは、揺れが広がるにつれて段階的に上がる
@@ -862,7 +863,7 @@ const AVERAGE_SITE_AMPLIFICATION = 0.14;
 
 /**
  * 【上限を外した範囲のMの当てはめ】検知した観測点のうち、震源距離700km以内の全観測点で、Mを当てはめる。
- * 通常のfitMagnitudeは、位置の探索に使う近い50点だけで当てはめるため、上限を超える地震では、予測が飽和した
+ * 通常のfitMagnitudeは、位置の探索に使う近い50点だけで当てはめるため、M8.0を超える地震では、予測が飽和した
  * 震源近くの観測点ばかりになり、Mが決まらなくなる(上の applyMagnitudeKnee 参照)。遠い観測点は、
  * 予測が飽和せず、Mの違いが震度に素直に表れるので、Mを決める手がかりになる。
  *  ・重みは、全観測点で同じ(近い観測点を重くすると、飽和した観測点が結果を決めてしまうため)。
@@ -915,7 +916,7 @@ function fitMagnitudeWide(candidate, detections, magnitudeCandidates: number[]) 
 }
 
 // 最終のMの当てはめ。上限を外している時は、700km以内の全観測点で当てはめる(fitMagnitudeWide)。
-// 通常時(上限8.6)は、これまでどおり、位置の探索に使った近い観測点だけ(fitMagnitude)。
+// 通常時(上限8.0)は、これまでどおり、位置の探索に使った近い観測点だけ(fitMagnitude)。
 function fitMagnitudeFinal(candidate, allDetections, nearDetections, nearWeights) {
   if (magnitudeMaxActive > MAGNITUDE_MAX + 1e-9) {
     const wide = fitMagnitudeWide(candidate, allDetections, getFinalMagnitudeCandidates());
@@ -944,7 +945,7 @@ function fitMagnitude(candidate, detections, detectionWeightById, magnitudeCandi
 
   let bestMagnitude = magnitudeCandidates[0];
   let bestSumSq = Infinity;
-  // 上限を外した範囲(上限より大きい候補)を使う時のために、候補ごとの誤差も控えておく。
+  // 上限を外した範囲(M8.0より大きい候補)を使う時のために、候補ごとの誤差も控えておく。
   const extended = magnitudeCandidates[magnitudeCandidates.length - 1] > MAGNITUDE_MAX + 1e-9;
   const sumSqByCandidate: number[] = extended ? [] : (undefined as unknown as number[]);
   for (const m of magnitudeCandidates) {
@@ -1547,10 +1548,10 @@ function estimateEpicenterCore(event, allStations, now, opts) {
     // (信頼度の深さ余裕の計算が、探索上限の拡大だけで変わらないようにするため)。
     depthLimitKm: maxDepthAllowed == null ? null
       : (best.depthKm > MANY_POINTS_MAX_DEPTH_KM ? maxDepthAllowed : Math.min(maxDepthAllowed, MANY_POINTS_MAX_DEPTH_KM)),
-    // 推定Mが探索範囲の端(下限3.0・上限8.6)に張り付いているか。端に張り付いた
+    // 推定Mが探索範囲の端(下限3.0・上限は通常8.0/連動時8.6)に張り付いているか。端に張り付いた
     // 値は「その値」ではなく「それ以下/以上」という意味にしかならない。
     // 'low': 下限(MAGNITUDE_MIN)に張り付いている(=M3.0以下) / 'high': 上限に張り付いている
-    // (=M8.6以上の大規模な地震) / null: 範囲の内側(または推定なし)
+    // (=上限以上の大規模な地震) / null: 範囲の内側(または推定なし)
     magnitudeBound: magnitudeFit
       ? (magnitudeFit.magnitude <= MAGNITUDE_MIN + 1e-9 ? 'low'
         : magnitudeFit.magnitude >= magnitudeMaxActive - 1e-9 ? 'high' : null)
