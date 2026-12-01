@@ -21,6 +21,7 @@ import { EST_INTENSITY_MIN_INTENSITY_KEYS, QUAKE_INTENSITY_RANK, buildEpicenterC
 import { EPICENTER_LABEL_CANVAS_SCALE, buildDetectedStationIdSet, buildEpicenterEstimateFeatures, buildTrueEpicenterFeatures, drawEpicenterLabelCanvas, updateEpicenterEstimateLabels } from "./shakeMapLayers";
 import { filterEstimatesNearEew } from "./eewEstimateFilter";
 import { filterEstimatesByConfidence, logEstimateConfidenceChanges } from "../engines/epicenterConfidence";
+import { MAGNITUDE_MAX_UNLIMITED } from "../engines/epicenterEstimation";
 import { findAreaByPoint, findAreaCodesByName, findEpicenterNameByPoint, findNearestTsunamiAreaWithDistance } from "./geo";
 import { EEW_P_WAVE_SPEED_KM_S, EEW_S_WAVE_SPEED_KM_S, eewCirclePolygon, eewWaveSurfaceRadiusKm } from "./liveFeeds";
 import { aggregateByArea, loadJmaTravelTimeTable } from "./stations";
@@ -152,7 +153,7 @@ export function MapCanvas({
   // 揺れ検知(shakeDetectionEnabled)自体がOFFの間は、推定に使う揺れ検知
   // イベントが発生しないため実質的に動作しない。
   epicenterEstimationEnabled = false,
-  epicenterMagnitudeUnlimited = false, // 緊急地震速報との連動シミュレーション中は、震源推定のMの上限(8.0)を外す
+  epicenterMagnitudeUnlimited = false, // 緊急地震速報との連動シミュレーション中は、震源推定のMの上限をMAGNITUDE_MAX_UNLIMITED(現在は通常と同じ8.6)にする
   // グリッド(セル)方式の揺れ検知(gridDetection.ts)のON/OFFと、セル枠の表示のON/OFF。
   // 既存の揺れ検知とは独立に動き、併用して比較できる。
   gridDetectionEnabled = false,
@@ -2201,7 +2202,7 @@ export function MapCanvas({
       shakeDetectionEnabled,
       gridDetectionEnabled,
       epicenterEstimationEnabled,
-      estimationMagnitudeMax: epicenterMagnitudeUnlimited ? 10 : null,
+      estimationMagnitudeMax: epicenterMagnitudeUnlimited ? MAGNITUDE_MAX_UNLIMITED : null,
     }, applyAnalysis);
   }, [realtimeStations, realtimeValues, status, showRealtimeMapLayers, realtimeIntensityThreshold, realtimeRisingEnabled, replayJmaColorEnabled, shakeDetectionEnabled, epicenterEstimationEnabled, epicenterMagnitudeUnlimited, gridDetectionEnabled, detectedOutlineEnabled, gridCellsVisible, showLowConfidenceEstimates, realtimeSourceMode, replayActive, replayDataTimeMs, isWide, cameraSettings]);
 

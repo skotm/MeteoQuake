@@ -292,12 +292,13 @@ const CALIBRATION_MAGNITUDE_CANDIDATES = [3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0
 // 下限で頭打ちにした値(3.0)の方が気象庁のMに近い(3地震の平均絶対誤差は、下限3.0で
 // 0.83、2.0で1.17、下限なしで1.97)ので、下限は3.0のままが妥当。
 // 【上限の変更】2026-12-01、ユーザーの指示で上限を8.0から8.6に上げて試すことになった(下限3.0は据え置き)。
-// 上限を外す場合(EEW連動)の天井は、引き続きMAGNITUDE_MAX_UNLIMITED(10.0)。
+// 上限を外す場合(EEW連動)の天井も、MAGNITUDE_MAX_UNLIMITED(現在は通常上限と同じ8.6)。
 const MAGNITUDE_MIN = 3.0;
 const MAGNITUDE_MAX = 8.6;
 // 【上限を外す場合】緊急地震速報との連動シミュレーション(検知テスト)の間だけ、上限をこの値まで広げる。
+// 2026-12-01、ユーザーの指示で、この値も通常の上限と同じ8.6になった(連動時も8.6止まり)。
 // 通常は上の方針(3.0〜8.6)のまま。updateAll()のopts.magnitudeMaxで指定する(resolveMagnitudeMax参照)。
-export const MAGNITUDE_MAX_UNLIMITED = 10.0;
+export const MAGNITUDE_MAX_UNLIMITED = 8.6;
 // 上限を外した範囲のMを、改善が頭打ちになるところで止める割合(fitMagnitude参照)。小さいほど、大きなMまで進める。
 const MAGNITUDE_KNEE_FRACTION = 0.10;
 // 上限を外した範囲(M8.6より大きい推定)で、推定Mが上がる速さの上限[M/秒]。観測点が増えて当てはめの曲線が

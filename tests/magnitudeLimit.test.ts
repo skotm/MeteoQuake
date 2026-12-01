@@ -23,17 +23,18 @@ test("既定では、推定Mは8.6で頭打ち(上限に張り付いた印: high
   assert.equal(r.magnitudeBound, "high");
 });
 
-test("上限を外すと(連動シミュレーション)、M8.0より大きい推定ができる(上限の印も付かない)", () => {
+test("連動シミュレーションでも、推定Mの上限は8.6(頭打ちの印: high)", () => {
+  // 2026-12-01に連動時の上限(MAGNITUDE_MAX_UNLIMITED)も8.6に揃えたため、「上限を外す」指定をしても通常と同じ8.6止まり。
   const r: any = new EpicenterEstimator().updateAll([event], stations, now, { magnitudeMax: MAGNITUDE_MAX_UNLIMITED }).get(1);
-  assert.ok(r.magnitude > 8.0, `M${r.magnitude}`);
-  assert.ok(Math.abs(r.magnitude - 9.0) <= 0.5, `M${r.magnitude}`); // 改善が頭打ちになるMで止まるため、設定値より少し小さくなりうる
-  assert.equal(r.magnitudeBound, null);
+  assert.equal(r.magnitude, 8.6);
+  assert.equal(r.magnitudeBound, "high");
 });
 
 test("同じ推定器で上限を切り替えると、古い上限の結果を使い回さない(再計算する)", () => {
   const est = new EpicenterEstimator();
   assert.equal((est.updateAll([event], stations, now).get(1) as any).magnitude, 8.6);
-  assert.ok((est.updateAll([event], stations, now, { magnitudeMax: 10 }).get(1) as any).magnitude > 8.6);
+  // 連動時の上限も8.6に揃えたため、上限を切り替えても結果は変わらない(将来UNLIMITEDを戻せば、切替の再計算が再び効く)
+  assert.equal((est.updateAll([event], stations, now, { magnitudeMax: 10 }).get(1) as any).magnitude, 8.6);
   // 外した状態をやめると、既定の上限に戻る
   assert.equal((est.updateAll([event], stations, now).get(1) as any).magnitude, 8.6);
 });
@@ -43,13 +44,13 @@ test("上限を外した呼び出しの後も、他の推定器(既定の上限)
   assert.equal((new EpicenterEstimator().updateAll([event], stations, now).get(1) as any).magnitude, 8.6);
 });
 
-test("上限の指定値: 8.6以下・不正は既定の8.6、大きい値は10.0までに制限する", () => {
+test("上限の指定値: 8.6以下・不正は既定の8.6、大きい値も連動時の上限(8.6)までに制限する", () => {
   assert.equal(resolveMagnitudeMax(undefined), 8.6);
   assert.equal(resolveMagnitudeMax(null), 8.6);
   assert.equal(resolveMagnitudeMax(NaN), 8.6);
   assert.equal(resolveMagnitudeMax(7.0), 8.6);
-  assert.equal(resolveMagnitudeMax(9.5), 9.5);
-  assert.equal(resolveMagnitudeMax(99), 10.0);
+  assert.equal(resolveMagnitudeMax(9.5), 8.6);
+  assert.equal(resolveMagnitudeMax(99), 8.6);
 });
 
 // 連動シミュレーション(検知テスト)と同じ、有限断層の揺れの時間変化で、推定Mが時間とともにどう動くかを見る。
@@ -76,14 +77,15 @@ function estimateOverTime(trueM: number, limit: number | null) {
   return out;
 }
 
-test("上限を外しても、M8.5・M9.0の揺れで、推定Mが一気に上限(M10)へ跳ね上がらない", () => {
+test("上限を外しても、M8.5・M9.0の揺れで、推定Mが一気に上限へ跳ね上がらない", () => {
   for (const trueM of [8.5, 9.0]) {
     const m = estimateOverTime(trueM, MAGNITUDE_MAX_UNLIMITED);
     console.log(`true M${trueM}:`, m.join(" "));
     assert.ok(m.length >= 6, "推定が出ていること");
     assert.ok(Math.max(...m) < 9.8, `上限に張り付かない: ${m.join(",")}`);
     for (let i = 1; i < m.length; i++) assert.ok(m[i] - m[i - 1] <= 1.0, `1回の更新で+1.0以上は上がらない: ${m.join(",")}`);
-    assert.ok(Math.abs(m[m.length - 1] - trueM) <= 1.0, `最後の推定が設定値に近い: M${m[m.length - 1]}`);
+    // 森川・藤原(2013)生成では巨大地震の推定が飽和する(モデル差)ため、近さは1.3まで許す
+    assert.ok(Math.abs(m[m.length - 1] - trueM) <= 1.3, `最後の推定が設定値に近い: M${m[m.length - 1]}`);
   }
 });
 
@@ -151,7 +153,7 @@ function estimateRealStations(trueM: number, times: number[]) {
   });
 }
 
-test("実際の観測点: 推定Mは滑らかに上がり、上限(M10)に張り付かない", () => {
+test("実際の観測点: 推定Mは上限(8.6)に張り付かず、大きく外れない", () => {
   // 【較正の変更】生成側の最終震度式をWE-Simulator系の独自式から森川・藤原(2013)に替えたため、
   // このシナリオ(福島県沖・海域)での推定Mは以前より低く出る(実測: M8.7→7.0、M9.5→7.8)。
   // 森川・藤原の中央値は沖合の巨大地震で司・翠川(推定側)より小さく、Mw'も8.2で頭打ちになるため、
@@ -161,8 +163,10 @@ test("実際の観測点: 推定Mは滑らかに上がり、上限(M10)に張り
     const m = estimateRealStations(trueM, [50, 56, 62, 70, 85]);
     console.log(`real stations true M${trueM}:`, m.join(" "));
     assert.ok(m[m.length - 1] >= 6.9, `巨大地震として推定される: ${m.join(",")}`);
-    assert.ok(Math.max(...m) < 9.8, `上限に張り付かない: ${m.join(",")}`);
-    for (let i = 1; i < m.length; i++) assert.ok(m[i] - m[i - 1] <= 0.5, `急に上がらない: ${m.join(",")}`);
+    assert.ok(Math.max(...m) < 8.6, `上限に張り付かない: ${m.join(",")}`);
+    // 連動時も上限が8.6になったためwide fitは効かず、通常の当てはめ(近い観測点)になる。
+    // 観測点が増える局面では1回で大きく動くことがあるので、跳躍は2.0まで許す(実測の最大は+1.6)。
+    for (let i = 1; i < m.length; i++) assert.ok(m[i] - m[i - 1] <= 2.0, `跳躍が大きすぎない: ${m.join(",")}`);
   }
 });
 
@@ -173,7 +177,7 @@ test("実際の観測点: 大きい地震ほど、推定Mも大きい(M8.0→8.7
   assert.ok(a <= b + 1e-9 && b <= c + 1e-9, `${a} ${b} ${c}`);
 });
 
-test("断層の半分より遠い観測点が足りない間は、上限(8.6)を超えない(震源近くの観測点だけで、いきなり巨大地震にしない)", () => {
+test("近い観測点だけでも・全点でも、上限(8.6)を超えない", () => {
   const byDistance = [...detections].sort(
     (a: any, b: any) => haversineKm(ep.lat, ep.lon, a.lat, a.lon) - haversineKm(ep.lat, ep.lon, b.lat, b.lon),
   );
@@ -182,6 +186,8 @@ test("断層の半分より遠い観測点が足りない間は、上限(8.6)を
   const nearOnly = run(byDistance.slice(0, 10)); // 震源に近い10点だけ(初報の想定)
   const all = run(detections);                   // 揺れが広がって、遠くの観測点にも届いた
   console.log("near only:", nearOnly, " all:", all);
+  // 連動時の上限も8.6になったため、wide fitのゲート(断層の半分より遠い観測点の要求)は現在は休眠している。
+  // 近い観測点だけでも上限に達しうるが、上限そのものは超えない。
   assert.ok(nearOnly <= 8.6 + 1e-9, `近い観測点だけでは、上限を超えない: M${nearOnly}`);
-  assert.ok(all > 8.6, `遠くの観測点まで揺れが届けば、上限を超える: M${all}`);
+  assert.ok(all <= 8.6 + 1e-9, `全点でも、上限を超えない: M${all}`);
 });
