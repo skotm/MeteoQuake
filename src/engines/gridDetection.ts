@@ -134,8 +134,11 @@ export class GridDetector {
         reacting: false,
         lastReactingAt: old ? old.lastReactingAt : null,
         onsetAt: old ? old.onsetAt : null,
+        sWaveArrivalAt: old ? old.sWaveArrivalAt : null,
         baseAtOnset: old ? old.baseAtOnset : null,
         peak: old ? old.peak : null,
+        peakAt: old ? old.peakAt : null,
+        confirmedAt: old ? old.confirmedAt : null,
       });
       let cell = this.cells.get(key);
       if (!cell) {
@@ -157,7 +160,7 @@ export class GridDetector {
   resetForSourceChange(now, suppressMs = 0) {
     for (const st of this.stations.values()) {
       st.latest = null; st.history = []; st.reacting = false;
-      st.lastReactingAt = null; st.onsetAt = null; st.baseAtOnset = null; st.peak = null;
+      st.lastReactingAt = null; st.onsetAt = null; st.sWaveArrivalAt = null; st.baseAtOnset = null; st.peak = null; st.peakAt = null; st.confirmedAt = null;
     }
     for (const c of this.cells.values()) {
       c.firedAt = null; c.firstOnset = null; c.fired = false; c.eventId = null;
@@ -207,12 +210,34 @@ export class GridDetector {
         const gapSec = st.lastReactingAt == null ? Infinity : (now - st.lastReactingAt) / 1000;
         if (st.onsetAt == null || gapSec > p.reonsetGapSec) {
           st.onsetAt = now;
+          st.sWaveArrivalAt = null;
           st.baseAtOnset = prevValue ?? value;
           st.peak = value;
+          st.peakAt = now;
+          st.confirmedAt = null;
         }
         st.lastReactingAt = now;
       }
-      if (st.onsetAt != null && value != null && (st.peak == null || value > st.peak)) st.peak = value;
+      // 【S波到達の記録】震源推定側で「ピーク到達済みか」の判定とS-P時間差に使う。
+      // 従来はグリッド方式の検知点にS波到達が無く(sWaveDetectedAt: null固定)、推定側が
+      // 全観測点を「まだピークに達していない下限」として扱うため、予測が観測を下回る
+      // 分だけが誤差になり、Mが系統的に過大(実データ8件で中央値+0.5、最大+1.8)に
+      // なっていた。揺れ検知(shakeDetection.ts)と同じ基準: 反応開始から2秒以上後に、
+      // 急上昇(riseThreshold 0.5・avgRiseThreshold 0.4)を初めて満たした時刻をS波到達とする。
+      if (st.onsetAt != null && st.sWaveArrivalAt == null && value != null
+        && now - st.onsetAt >= 2000 && diff >= 0.5 && (avgDiff == null || avgDiff >= 0.4)) {
+        st.sWaveArrivalAt = now;
+      }
+      if (st.onsetAt != null && value != null && (st.peak == null || value > st.peak)) { st.peak = value; st.peakAt = now; }
+      // 【検知時刻の確定】反応開始(onsetAt)は「1tickで0.08の上昇」という緩い基準で、
+      // ノイズやP波の弱い立ち上がりを拾うため、推定側の到達時刻として使うと遠方の
+      // 観測点ほど早く出て、到達パターンが圧縮され、深さが浅く・Mが小さく出た
+      // (実データでグリッド方式の深さが従来方式より系統的に浅かった主因)。
+      // 振幅がベースからstationMinRise(0.3)以上に育った時刻を「確定した検知時刻」とし、
+      // 検知点のdetectedAtにはこちらを使う(セル発火などの内部判定はonsetAtのまま)。
+      if (st.onsetAt != null && st.confirmedAt == null && value != null && st.baseAtOnset != null && value - st.baseAtOnset >= p.stationMinRise) {
+        st.confirmedAt = now;
+      }
     }
 
     // 2) セルごとの集計と発火判定
@@ -433,7 +458,7 @@ export class GridDetector {
       if (!ev) {
         // pending: 主イベントのP波〜S波の窓に収まらなかったため、別イベントとして様子を見ている間。独立した別の地震と
         // 判定されるまで、出力しない(主イベントの後続動の断片を、別の地震として見せないため)。
-        ev = { id: this.nextId++, createdAt: now, detections: new Map(), pointCount: 0, pending: lateSkipped };
+        ev = { id: this.nextId++, createdAt: now, detections: new Map(), pointCount: 0, pending: lateSkipped, revision: 0, dirty: false };
         this.events.set(ev.id, ev);
       }
       for (const c of comp) c.eventId = ev.id;
@@ -527,12 +552,17 @@ export class GridDetector {
         const st = this.stations.get(id);
         const d = ev.detections.get(id);
         if (d) {
-          if (st.latest != null && (d.intensity == null || st.latest > d.intensity)) d.intensity = st.latest;
+          // 震度は、観測点が追跡しているピークで更新する。現在値(latest)で更新すると、
+          // セルがイベントから外れた後にピークが来た観測点で記録が途中の値に留まり、
+          // Mの当てはめを下げる(実データで2割の点が真ピークより0.5以上低く記録されていた)。
+          // 反応が再開(再onset)しても、同じイベントの間は同じ揺れの続きとしてピークを取り込む。
+          if (st.peak != null && (d.intensity == null || st.peak > d.intensity)) { d.intensity = st.peak; ev.dirty = true; }
+          if (d.sWaveDetectedAt == null && st.sWaveArrivalAt != null && this.peakSettled(st, now)) { d.sWaveDetectedAt = st.sWaveArrivalAt; ev.dirty = true; }
           continue;
         }
         if (!this.isActive(st, now)) continue;
         if (st.onsetAt < onsetFloor) continue;
-        ev.detections.set(id, { id, lat: st.lat, lon: st.lon, detectedAt: st.onsetAt, intensity: st.latest, cellKey: c.key });
+        ev.detections.set(id, { id, lat: st.lat, lon: st.lon, detectedAt: st.confirmedAt ?? st.onsetAt, intensity: st.latest, cellKey: c.key, sWaveDetectedAt: st.sWaveArrivalAt != null && this.peakSettled(st, now) ? st.sWaveArrivalAt : null });
       }
     }
   }
@@ -583,6 +613,19 @@ export class GridDetector {
     return best ? { lat: (best.minLat + best.maxLat) / 2, lon: (best.minLon + best.maxLon) / 2, minLat: best.minLat, maxLat: best.maxLat, minLon: best.minLon, maxLon: best.maxLon, key: best.key } : null;
   }
 
+  // 【S波到達の公開条件】sWaveDetectedAtは推定側で2つの意味に使われる: (1)Mの当てはめで
+  // 「ピーク到達済み(下限ではない)」の印、(2)S-P時間差の観測値。(1)の意味では、S波が
+  // 届いただけでは不十分で、ピークが確定している必要がある。グリッド方式のS波基準は
+  // 緩く、遠方の観測点ではピークがまだ伸びている段階でS波ありになってしまい、その点を
+  // 両側当てはめの対象にするとMが系統的に下がった(浦河沖でM-1.3)。このため、検知点へ
+  // S波到達を出すのは、ピークが確定してからにする: 現在値がピークから0.3以上下がった
+  // (主要動が通過した)、またはピークが20秒間伸びていないこと。
+  peakSettled(st, now) {
+    if (st.peak == null) return false;
+    if (st.latest != null && st.latest <= st.peak - 0.3) return true;
+    return st.peakAt != null && now - st.peakAt >= 20000;
+  }
+
   buildEvents() {
     const p = this.params;
     const out = [];
@@ -597,6 +640,19 @@ export class GridDetector {
     for (const ev of this.events.values()) {
       const dets = [...ev.detections.values()];
       if (dets.length < p.minEventPoints || ev.pending) continue;
+      // セルがイベントから外れた観測点も、同じ反応エピソードの間はピークを取り込み続ける
+      // (遠方の観測点はピークが検知から数分遅れることがあるため)。
+      for (const d of dets) {
+        const st = this.stations.get(d.id);
+        if (st && st.peak != null && (d.intensity == null || st.peak > d.intensity)) { d.intensity = st.peak; ev.dirty = true; }
+        if (d.sWaveDetectedAt == null && st && st.sWaveArrivalAt != null && this.peakSettled(st, this.lastNow)) { d.sWaveDetectedAt = st.sWaveArrivalAt; ev.dirty = true; }
+      }
+      // 【推定の再計算トリガー】推定側(EpicenterEstimator)は、観測点数が変わらない間は
+      // event.revisionの変化を見て再計算する(間引き5秒)。グリッド方式はrevisionを
+      // 持たなかったため、点数が頭打ちになった後のピーク震度・S波到達の更新が推定に
+      // 一切反映されず、Mと深さが序盤の未熟な値に固定されていた(実データ8件で確認)。
+      // 検知点の中身が変わったらrevisionを進める。
+      if (ev.dirty) { ev.revision = (ev.revision ?? 0) + 1; ev.dirty = false; }
       let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity, peak = -Infinity;
       let first = dets[0];
       for (const d of dets) {
@@ -610,7 +666,7 @@ export class GridDetector {
         id: ev.id, source: "grid",
         confirmed: true, // 出力するのは12点以上に育った、保留でないイベントだけ(検知一覧は confirmed のものだけを出す)
         ...(undetected ? { undetectedStations: undetected, undetectedNoTimeLimit: p.undetectedNoTimeLimit } : {}),
-        pointIds: dets.map((d) => d.id), pointCount: dets.length,
+        pointIds: dets.map((d) => d.id), pointCount: dets.length, revision: ev.revision ?? 0,
         centerLat: (minLat + maxLat) / 2, centerLon: (minLon + maxLon) / 2,
         minLat, maxLat, minLon, maxLon,
         level: intensityToShakeLevel(Number.isFinite(peak) ? peak : 0, p.levelThresholds),
@@ -623,7 +679,7 @@ export class GridDetector {
         detections: this.estimationDetections(ev, dets).map((d) => ({
           id: d.id, lat: d.lat, lon: d.lon, detectedAt: d.detectedAt,
           level: intensityToShakeLevel(d.intensity ?? 0, p.levelThresholds), intensity: d.intensity,
-          sWaveDetectedAt: null,
+          sWaveDetectedAt: d.sWaveDetectedAt ?? null,
         })),
       });
     }
