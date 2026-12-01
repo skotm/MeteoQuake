@@ -134,6 +134,7 @@ export class GridDetector {
         reacting: false,
         lastReactingAt: old ? old.lastReactingAt : null,
         onsetAt: old ? old.onsetAt : null,
+        sWaveArrivalAt: old ? old.sWaveArrivalAt : null,
         baseAtOnset: old ? old.baseAtOnset : null,
         peak: old ? old.peak : null,
       });
@@ -157,7 +158,7 @@ export class GridDetector {
   resetForSourceChange(now, suppressMs = 0) {
     for (const st of this.stations.values()) {
       st.latest = null; st.history = []; st.reacting = false;
-      st.lastReactingAt = null; st.onsetAt = null; st.baseAtOnset = null; st.peak = null;
+      st.lastReactingAt = null; st.onsetAt = null; st.sWaveArrivalAt = null; st.baseAtOnset = null; st.peak = null;
     }
     for (const c of this.cells.values()) {
       c.firedAt = null; c.firstOnset = null; c.fired = false; c.eventId = null;
@@ -207,10 +208,21 @@ export class GridDetector {
         const gapSec = st.lastReactingAt == null ? Infinity : (now - st.lastReactingAt) / 1000;
         if (st.onsetAt == null || gapSec > p.reonsetGapSec) {
           st.onsetAt = now;
+          st.sWaveArrivalAt = null;
           st.baseAtOnset = prevValue ?? value;
           st.peak = value;
         }
         st.lastReactingAt = now;
+      }
+      // 【S波到達の記録】震源推定側で「ピーク到達済みか」の判定とS-P時間差に使う。
+      // 従来はグリッド方式の検知点にS波到達が無く(sWaveDetectedAt: null固定)、推定側が
+      // 全観測点を「まだピークに達していない下限」として扱うため、予測が観測を下回る
+      // 分だけが誤差になり、Mが系統的に過大(実データ8件で中央値+0.5、最大+1.8)に
+      // なっていた。揺れ検知(shakeDetection.ts)と同じ基準: 反応開始から2秒以上後に、
+      // 急上昇(riseThreshold 0.5・avgRiseThreshold 0.4)を初めて満たした時刻をS波到達とする。
+      if (st.onsetAt != null && st.sWaveArrivalAt == null && value != null
+        && now - st.onsetAt >= 2000 && diff >= 0.5 && (avgDiff == null || avgDiff >= 0.4)) {
+        st.sWaveArrivalAt = now;
       }
       if (st.onsetAt != null && value != null && (st.peak == null || value > st.peak)) st.peak = value;
     }
@@ -527,12 +539,17 @@ export class GridDetector {
         const st = this.stations.get(id);
         const d = ev.detections.get(id);
         if (d) {
-          if (st.latest != null && (d.intensity == null || st.latest > d.intensity)) d.intensity = st.latest;
+          // 震度は、観測点が追跡しているピークで更新する。現在値(latest)で更新すると、
+          // セルがイベントから外れた後にピークが来た観測点で記録が途中の値に留まり、
+          // Mの当てはめを下げる(実データで2割の点が真ピークより0.5以上低く記録されていた)。
+          // 反応が再開(再onset)しても、同じイベントの間は同じ揺れの続きとしてピークを取り込む。
+          if (st.peak != null && (d.intensity == null || st.peak > d.intensity)) d.intensity = st.peak;
+          if (d.sWaveDetectedAt == null && st.sWaveArrivalAt != null) d.sWaveDetectedAt = st.sWaveArrivalAt;
           continue;
         }
         if (!this.isActive(st, now)) continue;
         if (st.onsetAt < onsetFloor) continue;
-        ev.detections.set(id, { id, lat: st.lat, lon: st.lon, detectedAt: st.onsetAt, intensity: st.latest, cellKey: c.key });
+        ev.detections.set(id, { id, lat: st.lat, lon: st.lon, detectedAt: st.onsetAt, intensity: st.latest, cellKey: c.key, sWaveDetectedAt: st.sWaveArrivalAt ?? null });
       }
     }
   }
@@ -597,6 +614,13 @@ export class GridDetector {
     for (const ev of this.events.values()) {
       const dets = [...ev.detections.values()];
       if (dets.length < p.minEventPoints || ev.pending) continue;
+      // セルがイベントから外れた観測点も、同じ反応エピソードの間はピークを取り込み続ける
+      // (遠方の観測点はピークが検知から数分遅れることがあるため)。
+      for (const d of dets) {
+        const st = this.stations.get(d.id);
+        if (st && st.peak != null && (d.intensity == null || st.peak > d.intensity)) d.intensity = st.peak;
+        if (d.sWaveDetectedAt == null && st && st.sWaveArrivalAt != null) d.sWaveDetectedAt = st.sWaveArrivalAt;
+      }
       let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity, peak = -Infinity;
       let first = dets[0];
       for (const d of dets) {
@@ -623,7 +647,7 @@ export class GridDetector {
         detections: this.estimationDetections(ev, dets).map((d) => ({
           id: d.id, lat: d.lat, lon: d.lon, detectedAt: d.detectedAt,
           level: intensityToShakeLevel(d.intensity ?? 0, p.levelThresholds), intensity: d.intensity,
-          sWaveDetectedAt: null,
+          sWaveDetectedAt: d.sWaveDetectedAt ?? null,
         })),
       });
     }
