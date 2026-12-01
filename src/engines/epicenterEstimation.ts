@@ -454,8 +454,22 @@ export const DEEP_SEARCH = {
   globalEarlyWeight: 4,        // 推定の発生時刻より「早い」検知(物理的にあり得ない側)の重み
   globalBetterRatio: 0.7,
 };
+// 【深さの弱い事前分布】実データ8件(2022福島沖・2024日向灘・2026熊本ほか)での検証で、
+// 到達時刻コストは真の震央位置でも深いほど単調に良くなり(検知時刻パターンの圧縮による
+// 見かけの改善)、震度コストの深さの好みは地域の減衰特性で逆転することが判明した。
+// つまり深さは2つの偏りの綱引きで決まっており、データが曖昧な条件(沖合・片側配置)では
+// 10kmの地震を110kmと推定するような極端な外れが出る。これを抑えるため、深さ40kmを
+// 中心とする弱い二次式の事前分布を誤差レベルの倍率として掛け、データが本当に深さを
+// 支持する場合(コスト差が大きい場合)は従来どおり深い解・浅い解も選ばれるようにする。
+const DEPTH_PRIOR_CENTER_KM = 40;
+const DEPTH_PRIOR_SCALE_KM = 80;
+const DEPTH_PRIOR_WEIGHT = 0.35;
+
 function deepPenaltyFactor(depthKm) {
-  return depthKm > MANY_POINTS_MAX_DEPTH_KM ? 1 + DEEP_SEARCH.penaltyPerKm * (depthKm - MANY_POINTS_MAX_DEPTH_KM) : 1;
+  let factor = depthKm > MANY_POINTS_MAX_DEPTH_KM ? 1 + DEEP_SEARCH.penaltyPerKm * (depthKm - MANY_POINTS_MAX_DEPTH_KM) : 1;
+  const priorDeviation = (depthKm - DEPTH_PRIOR_CENTER_KM) / DEPTH_PRIOR_SCALE_KM;
+  factor *= 1 + DEPTH_PRIOR_WEIGHT * priorDeviation * priorDeviation;
+  return factor;
 }
 
 // 粗い探索・細かい探索それぞれで使う深さ候補のリストを、検知点数に応じて
@@ -1847,7 +1861,7 @@ function estimateGlobalPass(event, cur, allStations, now) {
   const set = selectSpreadDetections(inRadius, 80);
   const g = globalTimeSearch({ lat: cur.lat, lon: cur.lon }, set);
   const base = robustTimeCost(cur.lat, cur.lon, cur.depthKm, set);
-  if (!g || !(g.cost < base.cost * DEEP_SEARCH.globalBetterRatio)) return cur;
+  if (!g || !(g.cost * deepPenaltyFactor(g.depthKm) < base.cost * deepPenaltyFactor(cur.depthKm) * DEEP_SEARCH.globalBetterRatio)) return cur;
   // Mは、位置・深さが変わるので求め直す(通常パスと同じ重み・観測点)。
   let first = dets[0];
   for (const d of dets) if (d.detectedAt < first.detectedAt) first = d;
