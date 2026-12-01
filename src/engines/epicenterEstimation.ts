@@ -862,10 +862,13 @@ const MAGNITUDE_FAR_MIN_INTENSITY = 1.0;
 const AVERAGE_SITE_AMPLIFICATION = 0.14;
 
 /**
- * 【上限を外した範囲のMの当てはめ】検知した観測点のうち、震源距離700km以内の全観測点で、Mを当てはめる。
- * 通常のfitMagnitudeは、位置の探索に使う近い50点だけで当てはめるため、M8.0を超える地震では、予測が飽和した
- * 震源近くの観測点ばかりになり、Mが決まらなくなる(上の applyMagnitudeKnee 参照)。遠い観測点は、
- * 予測が飽和せず、Mの違いが震度に素直に表れるので、Mを決める手がかりになる。
+ * 【Mの当てはめ(全観測点)】検知した観測点のうち、震源距離700km以内の全観測点で、Mを当てはめる。
+ * 位置の探索に使う近い50点だけで当てはめると、近い観測点の偏りに引っ張られる。2026-12-01に
+ * 2022-03-16福島県沖(前震M6.1・本震M7.4)の実データ(K-NET)で検証したところ、震源を真値に固定しても
+ * 近い50点では6.7/8.0と過大になり(アプリの実推定6.8/8.0とほぼ一致)、全観測点では5.8/7.4とほぼ正確だった。
+ * 震央距離100km以内の近距離では、実観測が予測式(司・翠川)を+0.5〜0.8上回る癖があり、近い点だけの
+ * 当てはめは、その分だけMを水増しする。遠い観測点は、予測が飽和せず、Mの違いが震度に素直に表れるので、
+ * Mを決める手がかりになる(M8.0超の候補のゲート・kneeも、この当てはめの中で効く)。
  *  ・重みは、全観測点で同じ(近い観測点を重くすると、飽和した観測点が結果を決めてしまうため)。
  *  ・主要動(S波)がまだ届いていない観測点の震度は、これから上がる途中の値(下限)。予測がそれより高くても、
  *    誤差にしない(予測が観測を下回る時だけ、誤差にする)。
@@ -915,13 +918,13 @@ function fitMagnitudeWide(candidate, detections, magnitudeCandidates: number[]) 
   return { magnitude: k.magnitude, sumSq: k.sumSq };
 }
 
-// 最終のMの当てはめ。上限を外している時は、700km以内の全観測点で当てはめる(fitMagnitudeWide)。
-// 通常時(上限8.0)は、これまでどおり、位置の探索に使った近い観測点だけ(fitMagnitude)。
+// 最終のMの当てはめ。原則として、700km以内の全観測点で当てはめる(fitMagnitudeWide。理由はその関数の
+// コメント参照)。位置の探索は、これまでどおり近い観測点だけ(MAX_STATIONS_FOR_ESTIMATION)で行う
+// (探索の計算量と、到達時刻の重み付けは近い点が要るため)。全観測点の当てはめが使えない場合
+// (観測点が足りない等)だけ、近い観測点の当てはめ(fitMagnitude)に倒す。
 function fitMagnitudeFinal(candidate, allDetections, nearDetections, nearWeights) {
-  if (magnitudeMaxActive > MAGNITUDE_MAX + 1e-9) {
-    const wide = fitMagnitudeWide(candidate, allDetections, getFinalMagnitudeCandidates());
-    if (wide) return wide;
-  }
+  const wide = fitMagnitudeWide(candidate, allDetections, getFinalMagnitudeCandidates());
+  if (wide) return wide;
   return fitMagnitude(candidate, nearDetections, nearWeights, getFinalMagnitudeCandidates());
 }
 
