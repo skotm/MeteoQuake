@@ -324,3 +324,22 @@ test("S-net基線: 実況フィードのsourceが伝わり、海底観測点は�
   assert.ok(floorFrac(snet) > 0.8, `S-net床割合: ${floorFrac(snet)}`);
   assert.ok(floorFrac(kmoni) < 0.72, `強震モニタ床割合: ${floorFrac(kmoni)}`);
 });
+
+test("走時(簡易モデル): JMA2001走時表が読み込まれていればそちらを使い、無ければ定速に落ちる", () => {
+  const quake = { lat: 35, lon: 138, magnitude: 7, depth: 0 };
+  const stations = [{ id: 1, lat: 35, lon: 138.9 }]; // 震央距離 約82km
+  try {
+    // 偽の走時表(realisticの走時テストと同じ): 深さ0では P=震央距離/10秒、S=震央距離*0.18秒
+    setJmaTravelTimeTable(tableFromJSON({
+      distances: [0, 200], depths: [0, 100],
+      pTimesSec: [0, 20, 10, 30], sTimesSec: [0, 36, 18, 54],
+    }));
+    const withTable = prepareShakeTest(quake, stations, { model: "simple" }).get(1)!;
+    assert.ok(Math.abs(withTable.pArrivalMs - 8200) < 300, `走時表のP到達を使う: ${withTable.pArrivalMs}`);
+    assert.ok(Math.abs(withTable.sArrivalMs - 14760) < 600, `走時表のS到達を使う: ${withTable.sArrivalMs}`);
+  } finally {
+    setJmaTravelTimeTable(null);
+  }
+  const without = prepareShakeTest(quake, stations, { model: "simple" }).get(1)!;
+  assert.ok(Math.abs(without.pArrivalMs - (82.05 / 6.8) * 1000) < 600, `定速にフォールバック: ${without.pArrivalMs}`);
+});

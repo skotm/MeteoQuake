@@ -1468,7 +1468,7 @@ export default function App() {
       seen.add(eventId);
       let rec = tracked.get(eventId);
       if (!rec) {
-        rec = { eewId: `${SIM_EEW_ID_PREFIX}${eventId}`, testId: owner.id, firstAt: now, lastSeenAt: now, lastShakingAt: now, state: null, serial: 0, plumHold: new Map(), levelHold: new Map(), ended: false };
+        rec = { eewId: `${SIM_EEW_ID_PREFIX}${eventId}`, testId: owner.id, firstAt: now, lastSeenAt: now, lastShakingAt: now, lastIssuedAt: 0, state: null, serial: 0, plumHold: new Map(), levelHold: new Map(), ended: false };
         tracked.set(eventId, rec);
       }
       rec.lastSeenAt = now;
@@ -1483,12 +1483,17 @@ export default function App() {
       holdPlum(rec.levelHold, levelIntensities(owner.id));
       const pendingLevel = !rec.state ? levels.get(owner.id) : null;
       if (pendingLevel && !pendingLevel.cancelled && !pendingLevel.absorbed) holdPlum(rec.levelHold, pendingLevel.hold);
-      const evaluated = evaluateReport(rec.state, {
+      const latestForReport = {
         raw: { lat: est.lat, lon: est.lon, depthKm: est.depthKm, magnitude: est.magnitude },
         stationCount: est.pointCount ?? 0,
         inland: !!findPrefectureNameByPoint(geo.prefectures, est.lat, est.lon),
         forecast: buildForecast(attenuation, rec.plumHold, rec.levelHold),
-      });
+      };
+      let evaluated = evaluateReport(rec.state, latestForReport);
+      // 定時報: 第1報の後、更新条件を満たさないまま一定時間(10秒)が過ぎたら、内容が同じでも報を1つ出す。
+      if (!evaluated && rec.state && now - rec.lastIssuedAt >= EEW_RULES.PERIODIC_REPORT_MS) {
+        evaluated = evaluateReport(rec.state, latestForReport, { periodic: true });
+      }
       if (!evaluated) continue; // 発表条件・更新条件を満たさない: 報は出さない(報番号も増やさない)
       const isFirst = !rec.state;
       const prevState = rec.state;
@@ -1503,6 +1508,7 @@ export default function App() {
       }
       const asNewCard = isFirst && !absorbed;
       rec.state = evaluated.state;
+      rec.lastIssuedAt = now;
       rec.serial = absorbed ? absorbed.serial + 1 : rec.serial + 1;
       const place = geo.epicenters ? findEpicenterNameByPoint(geo.epicenters, est.lat, est.lon) : null;
       logs.push(makeSimLogEntry({

@@ -33,6 +33,12 @@ export const EEW_RULES = Object.freeze({
   UPDATE_MAXINT_RISE: 0.5,
   UPDATE_MAXINT_DROP: 1.0,
 
+  // ── 定時報(MeteoQuake独自) ──
+  // 更新条件を満たさないまま、この時間が過ぎたら、内容が前回と同じでも報を1つ出す。
+  // 気象庁のEEWに定時報は無いが、シミュレーションでは「続報が来ない間も発表が続いている」
+  // ことを確認できるよう、独自に設ける。
+  PERIODIC_REPORT_MS: 10000,
+
   // ── レベル法(震源要素によらない予測手法) ──
   // 気象庁: 観測点の上下動加速度が100gal以上になると、震源決定を介さず「観測点近傍で震度5弱以上」として直ちに予報を発表する。
   // 計測震度4.5以上がほぼ100gal以上に当たるため、加速度の無いシミュレーションでは、観測震度4.5以上で代用する。
@@ -109,12 +115,13 @@ export function buildForecast(attenuation, plum, level) {
 /* 前回の報(prev)と最新の解析結果(latest)を比べて、新しい報を出すか判定する。
    prev  : 前回の報の状態(evaluateReportが返したstate)。第1報の前はnull。
    latest: { raw: { lat, lon, depthKm, magnitude }(内部値), stationCount, inland, forecast(buildForecastの戻り値) }
+   opts.periodic: 定時報。更新条件を満たさなくても、理由「定時報」で報を出す(第1報には使わない)。
    戻り値: 報を出さないならnull。出すなら { state, reasons, display }
      state  : 次回の比較用に保存する状態(内部値・発表値・予測・警報の状態)
      reasons: 更新理由(複数成立したら全て)
      display: カードに載せる { areas, maxKey, isWarnLevel }
    予報の更新と警報の続報が同時に成立しても、報は1つ(理由は全て記録)。 */
-export function evaluateReport(prev, latest) {
+export function evaluateReport(prev, latest, opts = {}) {
   const R = EEW_RULES;
   const { raw, stationCount, inland, forecast } = latest;
   const pub = { magnitude: publishedMagnitude(raw.magnitude), depthKm: publishedDepthKm(raw.depthKm) };
@@ -181,7 +188,10 @@ export function evaluateReport(prev, latest) {
     if (changed) reasons.push("予報区ごとの予測値の変化");
     if (!warnWas && warnNow) reasons.push("警報の発表");
     else if (warnWas && newWarnAreas.length > 0) reasons.push("警報対象地域の追加");
-    if (reasons.length === 0) return null;
+    if (reasons.length === 0) {
+      if (!opts.periodic) return null;
+      reasons.push("定時報");
+    }
     if (reasons.length > 1) reasons.push("複数条件の同時成立");
   }
 
