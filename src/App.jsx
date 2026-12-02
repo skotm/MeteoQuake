@@ -36,6 +36,7 @@ import {
   levelTriggerStations, publishedDepthKm, publishedMagnitude,
 } from "./app/simEewRules";
 import { SIM_LOG_MAX, makeSimLogEntry } from "./app/simEewLog";
+import { SIM_INFO_RULES, advanceSimInfo, buildObservedSnapshot, buildSimInfoCard, createSimInfoState, publishedHypo, simInfoSignature } from "./app/simQuakeInfo";
 import { buildTestQuakeStageCard, calcTestEewAreasByAttenuation, withTestArrivalMs, isTestWarnLevel, formatTestQuakeNow, testQuakeTimeFromInput, testQuakeTimeToInput } from "./app/testSimulation";
 import DisplayAreaEditor from "./app/DisplayAreaEditor";
 import { computeAreaLayout, isFullScreen } from "./displayArea";
@@ -1211,6 +1212,22 @@ export default function App() {
   //   stoppedSimTestIdsRef: 手動で停止したシミュレーションのid(終了時に取消/最終報を分けるため)
   const simEewTrackRef = useRef(new Map());
   const stoppedSimTestIdsRef = useRef(new Set());
+  // 連動シミュレーションの地震情報(震度速報・震源に関する情報・震源・震度に関する情報)の追跡とカード。
+  //   simInfoTrackRef: 推定イベントid → { testId, state(発表判定), areaCache, firstAt, lastSeenAt, lastShakingAt, originMs, lastEst, lastDetections }
+  //   simInfoCardsRef: 推定イベントid → mergeQuakeCardsで段階統合したカード(表示用stateのミラー)
+  const simInfoTrackRef = useRef(new Map());
+  const simInfoCardsRef = useRef(new Map());
+  const [simInfoCards, setSimInfoCards] = useState([]);
+  function commitSimInfoCard(eventId, stageCard) {
+    const merged = mergeQuakeCards(simInfoCardsRef.current.get(eventId) ?? null, stageCard);
+    simInfoCardsRef.current.set(eventId, merged);
+    setSimInfoCards([...simInfoCardsRef.current.values()]);
+  }
+  function clearSimInfo() {
+    simInfoTrackRef.current.clear();
+    simInfoCardsRef.current.clear();
+    setSimInfoCards([]);
+  }
   const [shakeTestEewNotice, setShakeTestEewNotice] = useState(null);
   const shakeTestsRef = useRef([]);
   // 連動シミュレーションの判定に使う地域データ(細分区域・都道府県=陸域判定・震央地名)。初回だけ読み込んで保持する。
@@ -1422,7 +1439,7 @@ export default function App() {
   useEffect(() => {
     const tracked = simEewTrackRef.current;
     const levels = simLevelRef.current;
-    if (!hasLinkedShakeTest) { tracked.clear(); levels.clear(); return; }
+    if (!hasLinkedShakeTest) { tracked.clear(); levels.clear(); clearSimInfo(); return; }
     // 地域データは初回だけ読み込む。読み込みが終わるまでは判定せず、次の解析(1秒ごと)で判定する。
     const geo = simGeoRef.current;
     if (!geo.areas) {
@@ -1639,6 +1656,78 @@ export default function App() {
         note: "推定イベントが消失したため(誤検知の想定)取消",
       }));
     }
+    // ── 地震情報(震度速報・震源に関する情報・震源・震度に関する情報): 観測結果から出す ──
+    // EEW(予測)とは別に、観測した震度と最終推定から、気象庁の地震情報の段階で発表する。
+    // 発表判定はsimQuakeInfo.js。ここではイベントごとの材料(観測スナップショット・推定・終了判定)を渡す。
+    {
+      const infoTrack = simInfoTrackRef.current;
+      const stationNames = new Map((realtimeStream.stations || []).map(s => [s.id, s.name]));
+      const infoEventIds = new Set([...epicenterEstimates.keys(), ...infoTrack.keys()]);
+      for (const eventId of infoEventIds) {
+        let tr = infoTrack.get(eventId);
+        const est = epicenterEstimates.get(eventId) ?? null;
+        const ev = eventsById.get(eventId);
+        if (!tr) {
+          if (!est || !canIssueFromEstimate(est)) continue;
+          if (!isSimulationOnlyEvent(ev, simIds)) continue;
+          const owner = findOwnerTest(est, linkedShakeTests, now);
+          if (!owner) continue;
+          tr = {
+            testId: owner.id, state: createSimInfoState(), areaCache: new Map(),
+            firstAt: now, lastSeenAt: now, lastShakingAt: now,
+            originMs: Number.isFinite(est.originTime) ? est.originTime : now,
+            lastEst: est, lastDetections: ev?.detections ?? [],
+          };
+          infoTrack.set(eventId, tr);
+        }
+        if (est) {
+          tr.lastSeenAt = now;
+          tr.lastEst = est;
+          if (Number.isFinite(est.originTime)) tr.originMs = est.originTime;
+        }
+        if (ev?.detections) tr.lastDetections = ev.detections;
+        // 終了判定(EEWと同じ条件を、イベントごとに見る): 検知点の観測点で揺れが続いているか
+        let shakingNow = false;
+        for (const d of tr.lastDetections) {
+          const v = effectiveRealtimeValues.get(d.id);
+          if (Number.isFinite(v) && v >= EEW_RULES.END_QUIET_INTENSITY) { shakingNow = true; break; }
+        }
+        if (shakingNow) tr.lastShakingAt = now;
+        const snapshot = buildObservedSnapshot(tr.lastDetections, geo.areas, tr.areaCache, id => stationNames.get(id) ?? null);
+        const hypoSrc = est ?? tr.lastEst;
+        const place = hypoSrc && geo.epicenters ? findEpicenterNameByPoint(geo.epicenters, hypoSrc.lat, hypoSrc.lon) : null;
+        const pub = publishedHypo(hypoSrc, place);
+        const elapsed = now - tr.firstAt;
+        const ended = elapsed >= EEW_RULES.END_MAX_MS
+          || (elapsed >= endMinElapsedMs(hypoSrc?.magnitude ?? 0) && now - tr.lastShakingAt >= EEW_RULES.END_QUIET_MS);
+        const gone = !est && !ev;
+        if (tr.state.stage === 3 && gone && now - tr.lastSeenAt >= SIM_INFO_RULES.CORRECTION_GRACE_MS) tr.state.done = true;
+        const ctx = {
+          now, originMs: tr.originMs, snapshot, place, ended,
+          est: hypoSrc ? { lat: hypoSrc.lat, lon: hypoSrc.lon, depthKm: hypoSrc.depthKm, magnitude: hypoSrc.magnitude, confirmed: est?.confirmed === true } : null,
+          correctionSignature: simInfoSignature(snapshot, pub),
+        };
+        // 終了時は、震度速報→震源に関する情報→確定を同じタイミングで段階的に出すため繰り返す。
+        for (let i = 0; i < 4; i++) {
+          const prevStage = tr.state.stage;
+          const issuance = advanceSimInfo(tr.state, ctx);
+          if (!issuance) break;
+          commitSimInfoCard(eventId, buildSimInfoCard({
+            stage: issuance.stage, eventId, originMs: tr.originMs, issueMs: now, snapshot, hypo: pub, place,
+          }));
+          logs.push(makeSimLogEntry({
+            at: now,
+            kind: issuance.correction ? "訂正" : issuance.stage === "prompt" ? "震度速報" : issuance.stage === "destination" ? "震源情報" : "確定",
+            note: issuance.correction
+              ? "確定後に発表値・観測結果が変わったため訂正(震源・震度に関する情報)"
+              : issuance.stage === "prompt"
+                ? (prevStage === 1 ? "震度速報(続報)" : "震度速報")
+                : issuance.stage === "destination" ? "震源に関する情報" : "震源・震度に関する情報",
+          }));
+          if (!ended) break;
+        }
+      }
+    }
     pushSimLog(logs);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [epicenterEstimates, shakeEvents, linkedShakeTests, hasLinkedShakeTest]);
@@ -1649,6 +1738,11 @@ export default function App() {
     const liveIds = new Set(shakeTests.map(t => t.id));
     const tracked = simEewTrackRef.current;
     for (const [eventId, rec] of tracked) if (!liveIds.has(rec.testId)) tracked.delete(eventId);
+    let infoRemoved = false;
+    for (const [eventId, tr] of simInfoTrackRef.current) {
+      if (!liveIds.has(tr.testId)) { simInfoTrackRef.current.delete(eventId); simInfoCardsRef.current.delete(eventId); infoRemoved = true; }
+    }
+    if (infoRemoved) setSimInfoCards([...simInfoCardsRef.current.values()]);
     for (const id of simLevelRef.current.keys()) if (!liveIds.has(id)) simLevelRef.current.delete(id);
     const endedEews = testEewsRef.current.filter(e => isSimEew(e) && !e.cancelled && !e.isFinal && !liveIds.has(e.simTestId));
     if (endedEews.length === 0) return;
@@ -1677,6 +1771,7 @@ export default function App() {
     setTestEews(prev => prev.filter(e => !isSimEew(e)));
     simEewTrackRef.current.clear();
     simLevelRef.current.clear();
+    clearSimInfo();
     pushSimLog([makeSimLogEntry({ at: Date.now(), kind: "中止", note: "実際の緊急地震速報が発表されたため、連動シミュレーションを中止" })]);
     setShakeTestEewNotice("実際の緊急地震速報が発表されたため、連動シミュレーションを中止しました。");
   }, [realEewActive, hasLinkedShakeTest]);
@@ -2110,8 +2205,8 @@ export default function App() {
   // (一覧・選択中の地震・地図表示)は、以降すべてこちらを使う。
   // テスト地震は発生日時を自由に変えられるため、テスト配信中だけ発生日時の新しい順に並べ直して
   // 実データと混ぜる(Array.sortは安定ソートなので、同時刻の実データ同士の順序は変わらない)。
-  const effectiveQuakes = testQuakes.length > 0
-    ? [...testQuakes.map(g => g.card), ...baseQuakes].sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0))
+  const effectiveQuakes = testQuakes.length > 0 || simInfoCards.length > 0
+    ? [...testQuakes.map(g => g.card), ...simInfoCards, ...baseQuakes].sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0))
     : baseQuakes;
   useEffect(() => {
     let cancelled = false;
