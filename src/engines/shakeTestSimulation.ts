@@ -1,4 +1,5 @@
 import { prepareRealisticWaves, waveValueAt, type RealisticOptions } from "./shakeTestWaveform";
+import { getJmaTravelTimeTable, lookupJmaTravelTime } from "./jmaTravelTime";
 
 /**
  * shakeTestSimulation.ts
@@ -9,6 +10,8 @@ import { prepareRealisticWaves, waveValueAt, type RealisticOptions } from "./sha
  *  - "realistic"(既定): shakeTestWaveform.ts。WE-Simulatorを参考にした最終震度・地盤増幅・走時・有限断層と、
  *    現実的な時間波形(P波・S波の立ち上がり、継続時間、減衰、観測点ごとの揺らぎ)。
  *  - "simple": 以前の簡易版(台形の波形・全国一律の地盤・点震源)。エンジンの回帰テスト用に残している。
+ *    到達時刻は、JMA2001走時表が読み込まれていればそちらを使い(走時法)、引けない地点は
+ *    定速(P_WAVE_SPEED_KM_S/S_WAVE_SPEED_KM_S)に落とす(realistic・震源推定と同じ方針)。
  *
  * このファイルのcalcPeakIntensity・createPeakIntensityModel・P_WAVE_SPEED_KM_S/S_WAVE_SPEED_KM_Sは、
  * 震源推定(epicenterEstimation.ts)・揺れ検知(shakeDetection.ts)が使うモデルなので、変更しない。
@@ -158,6 +161,8 @@ export function prepareShakeTest(quake, stations, options: PrepareOptions = {}) 
   }
   const { lat, lon, magnitude, depth } = quake;
   const perStation = new Map();
+  // 走時: JMA2001走時表が読み込まれていればそちらを優先し、引けない地点だけ定速に落とす。
+  const travelTable = getJmaTravelTimeTable();
   for (const s of stations) {
     const distKm = haversineKm(lat, lon, s.lat, s.lon);
     const distHypoKm = Math.sqrt(distKm * distKm + depth * depth);
@@ -169,8 +174,9 @@ export function prepareShakeTest(quake, stations, options: PrepareOptions = {}) 
     // (M2.5以下)のテストで、全国の観測点が同時に「上昇」して、全国規模の検知になっていた。
     // 揺れが届かない観測点は、データなし(観測値が変わらない)として扱う。
     if (peak <= BASELINE_INTENSITY) continue;
-    const pArrivalMs = travelTimeMs(distKm, depth, P_WAVE_SPEED_KM_S);
-    const sArrivalMs = travelTimeMs(distKm, depth, S_WAVE_SPEED_KM_S);
+    const tt = travelTable ? lookupJmaTravelTime(travelTable, distKm, depth) : null;
+    const pArrivalMs = tt ? tt.pTimeSec * 1000 : travelTimeMs(distKm, depth, P_WAVE_SPEED_KM_S);
+    const sArrivalMs = tt?.sTimeSec != null ? tt.sTimeSec * 1000 : travelTimeMs(distKm, depth, S_WAVE_SPEED_KM_S);
     perStation.set(s.id, { peak, pArrivalMs, sArrivalMs });
   }
   return perStation;
