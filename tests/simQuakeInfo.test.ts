@@ -81,7 +81,9 @@ test("確定と訂正: 終了時に震源・震度に関する情報を出し、
   const sig = simInfoSignature(snap, pub);
   advanceSimInfo(st, ctxFor(snap, { ended: true, correctionSignature: sig })); // 震度速報
   advanceSimInfo(st, ctxFor(snap, { ended: true, correctionSignature: sig })); // 震源に関する情報
-  assert.deepEqual(advanceSimInfo(st, ctxFor(snap, { ended: true, correctionSignature: sig })), { stage: "detail", correction: false });
+  // ②と同時には出ないため、間隔を空けてから確定
+  const tDetail = ORIGIN + 100_000 + SIM_INFO_RULES.DESTINATION_DETAIL_GAP_MS;
+  assert.deepEqual(advanceSimInfo(st, ctxFor(snap, { now: tDetail, ended: true, correctionSignature: sig })), { stage: "detail", correction: false });
   // 変化なし: 訂正は出ない
   assert.equal(advanceSimInfo(st, ctxFor(snap, { ended: true, correctionSignature: sig })), null);
   // 観測が増えた: 訂正
@@ -89,6 +91,20 @@ test("確定と訂正: 終了時に震源・震度に関する情報を出し、
   const sig2 = simInfoSignature(snap2, pub);
   assert.notEqual(sig2, sig);
   assert.deepEqual(advanceSimInfo(st, ctxFor(snap2, { ended: true, correctionSignature: sig2 })), { stage: "detail", correction: true });
+});
+
+test("震源に関する情報と確定は同時に出ない: ②から一定時間(DESTINATION_DETAIL_GAP_MS)空ける", () => {
+  const st = createSimInfoState();
+  const snap = snapOf(DETS_STRONG);
+  const t0 = ORIGIN + 200_000;
+  // 終了時に初めて②が出るケース(推定が安定する前に終わった)
+  advanceSimInfo(st, ctxFor(snap, { now: t0, ended: true })); // 震度速報
+  assert.deepEqual(advanceSimInfo(st, ctxFor(snap, { now: t0, ended: true })), { stage: "destination", correction: false });
+  // 同じ時刻では③は出ない
+  assert.equal(advanceSimInfo(st, ctxFor(snap, { now: t0, ended: true })), null);
+  assert.equal(advanceSimInfo(st, ctxFor(snap, { now: t0 + SIM_INFO_RULES.DESTINATION_DETAIL_GAP_MS - 1, ended: true })), null);
+  // 間隔が過ぎれば出る
+  assert.deepEqual(advanceSimInfo(st, ctxFor(snap, { now: t0 + SIM_INFO_RULES.DESTINATION_DETAIL_GAP_MS, ended: true })), { stage: "detail", correction: false });
 });
 
 test("小さい地震: 震度3未満なら震度速報・震源情報は出ず、終了時に確定だけ。震度1未満なら何も出ない", () => {
@@ -117,6 +133,9 @@ test("カード: 段階ごとの形(震度速報は震源調査中・地域単�
   assert.equal(dest.depth, 20); // 発表値(10km刻み)
   assert.deepEqual(dest.points, []);
   const detail = buildSimInfoCard({ stage: "detail", eventId: 7, originMs: ORIGIN, issueMs: ORIGIN + 200000, snapshot: snap, hypo: pub, place: "テスト湾" });
+  assert.equal(detail.domesticTsunami, null); // 確定では津波情報を表示しない
+  assert.equal(prompt.domesticTsunami, "Checking"); // 震度速報・震源情報は調査中のまま
+  assert.equal(dest.domesticTsunami, "Checking");
   assert.equal(detail.points[0].isArea, false);
   assert.equal(detail.points[0].addr, "観測点1");
   assert.equal(detail.time, prompt.time); // 発生時刻は段階を通じて同じ(マージのキー)

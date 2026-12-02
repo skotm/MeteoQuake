@@ -12,8 +12,9 @@ import { publishedDepthKm, publishedMagnitude } from "./simEewRules";
    統合される前提。シミュレーション由来の情報であることは isTest / isSimInfo で示す。
 
    震源・Mは震源推定の最終値(発表値の刻みに丸めたもの)を使う。津波については、
-   シミュレーションに津波の評価が無いため、どの段階でも「調査中」(Checking)のままにし、
-   「津波の心配なし」等の文言は出さない。
+   シミュレーションに津波の評価が無いため、震度速報・震源に関する情報では「調査中」
+   (Checking)のままにし、震源・震度に関する情報では津波情報そのものを表示しない
+   (domesticTsunami: null。表示側もこの組み合わせでは津波行を出さない)。
    ───────────────────────────────────────────────────── */
 export const SIM_INFO_RULES = Object.freeze({
   // 震度速報の第1報: 発生(推定の発生時刻)からこの時間が過ぎてから出す(1分10秒)。
@@ -24,6 +25,9 @@ export const SIM_INFO_RULES = Object.freeze({
   DETAIL_MIN_INTENSITY: 0.5,
   // 確定(震源・震度に関する情報)の後、イベントが見えなくなってから訂正を受け付ける猶予。
   CORRECTION_GRACE_MS: 60000,
+  // 震源に関する情報と震源・震度に関する情報を同時に出さないための最小間隔。
+  // 終了時に②が初めて出る場合でも、③はこの時間が過ぎてから出す。
+  DESTINATION_DETAIL_GAP_MS: 10000,
 });
 
 function pad2(n) { return String(n).padStart(2, "0"); }
@@ -96,6 +100,7 @@ export function createSimInfoState() {
     promptAreaNames: new Set(),
     promptMaxKey: null,
     detailSignature: null,
+    destinationAt: null, // 震源に関する情報を出した時刻(③との間隔の判定用)
     done: false, // これ以上は出さない(観測が小さすぎる・訂正の猶予を過ぎた等)
   };
 }
@@ -141,6 +146,7 @@ export function advanceSimInfo(state, ctx) {
   if (state.stage === 1) {
     if (est && (est.confirmed || ended)) {
       state.stage = 2;
+      state.destinationAt = now;
       return { stage: "destination", correction: false };
     }
     return null;
@@ -150,6 +156,8 @@ export function advanceSimInfo(state, ctx) {
   //    ①②を飛ばして、これが最初で最後の発表になる)。
   if (state.stage < 3) {
     if (!ended) return null;
+    // ②と同時には出さない: ②を出してから一定時間は空ける(終了時に②が初めて出た場合も同じ)。
+    if (state.destinationAt != null && now - state.destinationAt < SIM_INFO_RULES.DESTINATION_DETAIL_GAP_MS) return null;
     if (snapshot.maxValue < SIM_INFO_RULES.DETAIL_MIN_INTENSITY) { state.done = true; return null; }
     state.stage = 3;
     if (ctx.correctionSignature != null) state.detailSignature = ctx.correctionSignature;
@@ -201,9 +209,11 @@ export function buildSimInfoCard({ stage, eventId, originMs, issueMs, snapshot, 
       points: [],
     };
   }
-  // detail(確定・訂正)
+  // detail(確定・訂正)。津波情報は表示しないため domesticTsunami は null
+  // (mergeQuakeCardsは新しい段階の値を採用するので、確定後は①②の「調査中」も消える)。
   return {
     ...base,
+    domesticTsunami: null,
     place: place || "震源地不明",
     maxIntensity: snapshot.maxKey,
     magnitude: hypo?.magnitude ?? null, depth: hypo?.depthKm ?? null,
