@@ -1217,6 +1217,8 @@ export default function App() {
   //   simInfoCardsRef: 推定イベントid → mergeQuakeCardsで段階統合したカード(表示用stateのミラー)
   const simInfoTrackRef = useRef(new Map());
   const simInfoCardsRef = useRef(new Map());
+  // EEWがキャンセル(誤検知として取消)された推定イベントid → テストid。地震情報は出さない。
+  const simInfoSuppressedRef = useRef(new Map());
   const [simInfoCards, setSimInfoCards] = useState([]);
   function commitSimInfoCard(eventId, stageCard) {
     const merged = mergeQuakeCards(simInfoCardsRef.current.get(eventId) ?? null, stageCard);
@@ -1226,6 +1228,7 @@ export default function App() {
   function clearSimInfo() {
     simInfoTrackRef.current.clear();
     simInfoCardsRef.current.clear();
+    simInfoSuppressedRef.current.clear();
     setSimInfoCards([]);
   }
   const [shakeTestEewNotice, setShakeTestEewNotice] = useState(null);
@@ -1461,7 +1464,7 @@ export default function App() {
     let shaking = false; // シミュレーション観測点で、一定以上の揺れが続いているか(終了判定用)
     for (const id of simIds) {
       const v = effectiveRealtimeValues.get(id);
-      if (Number.isFinite(v) && v >= EEW_RULES.END_QUIET_INTENSITY) { shaking = true; break; }
+      if (Number.isFinite(v) && v > EEW_RULES.END_QUIET_INTENSITY) { shaking = true; break; }
     }
 
     // レベル法の対象(観測点の揺れが一定以上)を、シミュレーションごと・地域ごとにまとめる。
@@ -1655,6 +1658,12 @@ export default function App() {
         at: now, kind: "取消", method: "通常", serial: rec.serial, state: rec.state,
         note: "推定イベントが消失したため(誤検知の想定)取消",
       }));
+      // EEWがキャンセルされた地震には、地震情報(震度速報・震源に関する情報・
+      // 震源・震度に関する情報)は出さない。既に出ていたらカードも取り消す。
+      simInfoSuppressedRef.current.set(eventId, rec.testId);
+      const itr = simInfoTrackRef.current.get(eventId);
+      if (itr) itr.state.done = true;
+      if (simInfoCardsRef.current.delete(eventId)) setSimInfoCards([...simInfoCardsRef.current.values()]);
     }
     // ── 地震情報(震度速報・震源に関する情報・震源・震度に関する情報): 観測結果から出す ──
     // EEW(予測)とは別に、観測した震度と最終推定から、気象庁の地震情報の段階で発表する。
@@ -1662,12 +1671,14 @@ export default function App() {
     {
       const infoTrack = simInfoTrackRef.current;
       const stationNames = new Map((realtimeStream.stations || []).map(s => [s.id, s.name]));
+      const stationSources = new Map((realtimeStream.stations || []).map(s => [s.id, s.source]));
       const infoEventIds = new Set([...epicenterEstimates.keys(), ...infoTrack.keys()]);
       for (const eventId of infoEventIds) {
         let tr = infoTrack.get(eventId);
         const est = epicenterEstimates.get(eventId) ?? null;
         const ev = eventsById.get(eventId);
         if (!tr) {
+          if (simInfoSuppressedRef.current.has(eventId)) continue; // EEWがキャンセルされた地震には出さない
           if (!est || !canIssueFromEstimate(est)) continue;
           if (!isSimulationOnlyEvent(ev, simIds)) continue;
           const owner = findOwnerTest(est, linkedShakeTests, now);
@@ -1690,10 +1701,12 @@ export default function App() {
         let shakingNow = false;
         for (const d of tr.lastDetections) {
           const v = effectiveRealtimeValues.get(d.id);
-          if (Number.isFinite(v) && v >= EEW_RULES.END_QUIET_INTENSITY) { shakingNow = true; break; }
+          if (Number.isFinite(v) && v > EEW_RULES.END_QUIET_INTENSITY) { shakingNow = true; break; }
         }
         if (shakingNow) tr.lastShakingAt = now;
-        const snapshot = buildObservedSnapshot(tr.lastDetections, geo.areas, tr.areaCache, id => stationNames.get(id) ?? null);
+        // 最大震度にはS-net等の海底観測点を含めない(陸の観測点の最大が最大震度)。
+        const snapshot = buildObservedSnapshot(tr.lastDetections, geo.areas, tr.areaCache, id => stationNames.get(id) ?? null,
+          { excludeFromMax: d => stationSources.get(d.id) === "snet" });
         const hypoSrc = est ?? tr.lastEst;
         const place = hypoSrc && geo.epicenters ? findEpicenterNameByPoint(geo.epicenters, hypoSrc.lat, hypoSrc.lon) : null;
         const pub = publishedHypo(hypoSrc, place);
@@ -1741,6 +1754,9 @@ export default function App() {
     let infoRemoved = false;
     for (const [eventId, tr] of simInfoTrackRef.current) {
       if (!liveIds.has(tr.testId)) { simInfoTrackRef.current.delete(eventId); simInfoCardsRef.current.delete(eventId); infoRemoved = true; }
+    }
+    for (const [eventId, testId] of simInfoSuppressedRef.current) {
+      if (!liveIds.has(testId)) simInfoSuppressedRef.current.delete(eventId);
     }
     if (infoRemoved) setSimInfoCards([...simInfoCardsRef.current.values()]);
     for (const id of simLevelRef.current.keys()) if (!liveIds.has(id)) simLevelRef.current.delete(id);

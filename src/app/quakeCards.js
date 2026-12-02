@@ -216,13 +216,15 @@ function cleanFreeFormComment(text) {
 export function buildQuakeMessage(quake, part = "all") {
   const { tokens } = useContext(ThemeContext);
 
+  // シミュレーションの地震情報(確定)は津波情報を表示しない(domesticTsunami: nullで示す)。
+  const hideTsunami = !!quake?.isSimInfo && quake?.domesticTsunami == null;
   const tsunami = TSUNAMI_TEXT[quake.domesticTsunami] || TSUNAMI_TEXT.None;
   // alert: 注意が必要な津波情報(調査中・警報等)。本文も同じ色にして目立たせる。
-  const tsunamiLine = { label: "津波情報", text: tsunami.text, color: tsunami.color || tokens.textSecondary, alert: !!tsunami.color };
+  const tsunamiLine = hideTsunami ? null : { label: "津波情報", text: tsunami.text, color: tsunami.color || tokens.textSecondary, alert: !!tsunami.color };
   const lowerTsunami = isTsunamiNoWorryConfirmed(quake);
-  if (part === "bottom") return lowerTsunami ? [tsunamiLine] : [];
+  if (part === "bottom") return lowerTsunami && tsunamiLine ? [tsunamiLine] : [];
   const lines = [];
-  if (!(part === "top" && lowerTsunami)) lines.push(tsunamiLine);
+  if (tsunamiLine && !(part === "top" && lowerTsunami)) lines.push(tsunamiLine);
   const comment = cleanFreeFormComment(quake.freeFormComment);
   if (comment) {
     lines.push({ label: "付加文", text: comment, color: `rgba(${tokens.ink},0.75)` });
@@ -309,6 +311,8 @@ export function mergeQuakeCards(a, b) {
     // テスト配信(地震情報テスト配信機能)由来かどうか。どちらか一方でもテストなら
     // テスト扱いにする(実運用でテストと実データが混ざることは無いが念のため)。
     isTest: !!(newer.isTest || older.isTest),
+    // EEW連動シミュレーションの地震情報由来かどうか(津波情報の非表示判定などに使う)。
+    isSimInfo: !!(newer.isSimInfo || older.isSimInfo),
   };
 }
 

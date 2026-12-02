@@ -12,8 +12,9 @@ import { publishedDepthKm, publishedMagnitude } from "./simEewRules";
    統合される前提。シミュレーション由来の情報であることは isTest / isSimInfo で示す。
 
    震源・Mは震源推定の最終値(発表値の刻みに丸めたもの)を使う。津波については、
-   シミュレーションに津波の評価が無いため、どの段階でも「調査中」(Checking)のままにし、
-   「津波の心配なし」等の文言は出さない。
+   シミュレーションに津波の評価が無いため、震度速報・震源に関する情報では「調査中」
+   (Checking)のままにし、震源・震度に関する情報では津波情報そのものを表示しない
+   (domesticTsunami: null。表示側もこの組み合わせでは津波行を出さない)。
    ───────────────────────────────────────────────────── */
 export const SIM_INFO_RULES = Object.freeze({
   // 震度速報の第1報: 発生(推定の発生時刻)からこの時間が過ぎてから出す(1分10秒)。
@@ -24,6 +25,9 @@ export const SIM_INFO_RULES = Object.freeze({
   DETAIL_MIN_INTENSITY: 0.5,
   // 確定(震源・震度に関する情報)の後、イベントが見えなくなってから訂正を受け付ける猶予。
   CORRECTION_GRACE_MS: 60000,
+  // 震源に関する情報と震源・震度に関する情報を同時に出さないための最小間隔。
+  // 終了時に②が初めて出る場合でも、③はこの時間が過ぎてから出す。
+  DESTINATION_DETAIL_GAP_MS: 10000,
 });
 
 function pad2(n) { return String(n).padStart(2, "0"); }
@@ -37,15 +41,17 @@ export function formatCardTime(ms) {
 /* 観測スナップショット: 検知点(観測点ごとのピーク震度)から、その時点の観測結果を集計する。
    detections: [{ id, lat, lon, intensity }] intensity は計測震度(連続値)。
    areaCache: 観測点id → 細分区域名 のキャッシュ(Map)。呼び出し側が保持し、使い回す。
-   stationNameOf: 観測点id → 観測点名(一覧表示用)。無ければnullを返してよい。 */
-export function buildObservedSnapshot(detections, areasGeoJSON, areaCache, stationNameOf) {
+   stationNameOf: 観測点id → 観測点名(一覧表示用)。無ければnullを返してよい。
+   opts.excludeFromMax: 最大震度の集計から除く検知点の判定(S-net等の海底観測点)。
+   除かれた点も、地域集計と観測点一覧には残る(最大震度にだけ含めない)。 */
+export function buildObservedSnapshot(detections, areasGeoJSON, areaCache, stationNameOf, opts) {
   const areaValues = new Map();
   const stationPoints = [];
   let maxValue = -Infinity;
   for (const d of detections || []) {
     const v = d?.intensity;
     if (!Number.isFinite(v)) continue;
-    if (v > maxValue) maxValue = v;
+    if (!(opts?.excludeFromMax?.(d) ?? false) && v > maxValue) maxValue = v;
     let area = areaCache?.get(d.id);
     if (area === undefined) {
       area = areasGeoJSON ? findAreaNameByPoint(areasGeoJSON, d.lat, d.lon) : null;
@@ -96,6 +102,7 @@ export function createSimInfoState() {
     promptAreaNames: new Set(),
     promptMaxKey: null,
     detailSignature: null,
+    destinationAt: null, // 震源に関する情報を出した時刻(③との間隔の判定用)
     done: false, // これ以上は出さない(観測が小さすぎる・訂正の猶予を過ぎた等)
   };
 }
@@ -125,23 +132,23 @@ export function advanceSimInfo(state, ctx) {
     // 震度3未満のまま終了: 震度速報・震源に関する情報は出さず、③(確定)へ進む。
   }
 
+  // ② 震源に関する情報: 震度速報の後、推定が安定(confirmed)したら。終了時は安定を待たずに出す。
+  //    ①の続報より優先する(続報は次の機会に出す)。出せない場合は①の続報の判定へ進む。
+  if (state.stage === 1 && est && (est.confirmed || ended)) {
+    state.stage = 2;
+    state.destinationAt = now;
+    return { stage: "destination", correction: false };
+  }
+
   // ①' 震度速報の続報: 震度3以上の地域が増えた、または最大震度が上がったら、全体を出し直す。
-  //    震源に関する情報(②)を出した後は、広がりは③とその訂正で扱うため、ここでは出さない。
-  if (state.stage === 1 && !ended) {
+  //    ②(震源に関する情報)を出した後も、③(確定)が出るまでは続ける。③が出たら更新は止まる。
+  if ((state.stage === 1 || state.stage === 2) && !ended) {
     const grown = snapshot.promptAreas.some(a => !state.promptAreaNames.has(a.name));
     const maxRose = (INTENSITY_SCALE_CODE[snapshot.maxKey] ?? 0) > (INTENSITY_SCALE_CODE[state.promptMaxKey] ?? 0);
     if (grown || maxRose) {
       state.promptAreaNames = new Set(snapshot.promptAreas.map(a => a.name));
       state.promptMaxKey = snapshot.maxKey;
       return { stage: "prompt", correction: false };
-    }
-  }
-
-  // ② 震源に関する情報: 震度速報の後、推定が安定(confirmed)したら。終了時は安定を待たずに出す。
-  if (state.stage === 1) {
-    if (est && (est.confirmed || ended)) {
-      state.stage = 2;
-      return { stage: "destination", correction: false };
     }
     return null;
   }
@@ -150,6 +157,8 @@ export function advanceSimInfo(state, ctx) {
   //    ①②を飛ばして、これが最初で最後の発表になる)。
   if (state.stage < 3) {
     if (!ended) return null;
+    // ②と同時には出さない: ②を出してから一定時間は空ける(終了時に②が初めて出た場合も同じ)。
+    if (state.destinationAt != null && now - state.destinationAt < SIM_INFO_RULES.DESTINATION_DETAIL_GAP_MS) return null;
     if (snapshot.maxValue < SIM_INFO_RULES.DETAIL_MIN_INTENSITY) { state.done = true; return null; }
     state.stage = 3;
     if (ctx.correctionSignature != null) state.detailSignature = ctx.correctionSignature;
@@ -169,7 +178,9 @@ export function advanceSimInfo(state, ctx) {
    hypo: { lat, lon, magnitude(発表値), depthKm(発表値) } | null */
 export function buildSimInfoCard({ stage, eventId, originMs, issueMs, snapshot, hypo, place }) {
   const base = {
-    id: `simq_${eventId}_${stage}`,
+    // idは段階を通じて同じにする(段階ごとに変わると、選択中のカードを一覧から
+    // 見つけ直せず、詳細画面が閉じてしまうため)。
+    id: `simq_${eventId}`,
     time: formatCardTime(originMs),
     issueTime: formatCardTime(issueMs),
     stage,
@@ -201,9 +212,11 @@ export function buildSimInfoCard({ stage, eventId, originMs, issueMs, snapshot, 
       points: [],
     };
   }
-  // detail(確定・訂正)
+  // detail(確定・訂正)。津波情報は表示しないため domesticTsunami は null
+  // (mergeQuakeCardsは新しい段階の値を採用するので、確定後は①②の「調査中」も消える)。
   return {
     ...base,
+    domesticTsunami: null,
     place: place || "震源地不明",
     maxIntensity: snapshot.maxKey,
     magnitude: hypo?.magnitude ?? null, depth: hypo?.depthKm ?? null,
