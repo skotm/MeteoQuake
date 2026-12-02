@@ -16,8 +16,8 @@ import { publishedDepthKm, publishedMagnitude } from "./simEewRules";
    「津波の心配なし」等の文言は出さない。
    ───────────────────────────────────────────────────── */
 export const SIM_INFO_RULES = Object.freeze({
-  // 震度速報の第1報: 発生(推定の発生時刻)からこの時間が過ぎてから出す(気象庁は約2分)。
-  PROMPT_DELAY_MS: 90000,
+  // 震度速報の第1報: 発生(推定の発生時刻)からこの時間が過ぎてから出す(1分10秒)。
+  PROMPT_DELAY_MS: 70000,
   // 震度速報・震源に関する情報の条件: この計測震度以上を観測した地域があること(震度3)。
   PROMPT_MIN_INTENSITY: 3.0,
   // 震源・震度に関する情報の条件と、観測点一覧に載せる下限(震度1 = 計測震度0.5)。
@@ -56,6 +56,10 @@ export function buildObservedSnapshot(detections, areasGeoJSON, areaCache, stati
       stationPoints.push({
         pref: "", addr: stationNameOf?.(d.id) || `観測点${d.id}`,
         scale: INTENSITY_SCALE_CODE[instrumentalIntensityToScaleKey(v)] ?? 10, isArea: false,
+        // シミュレーションの観測点は気象庁の観測点マスタに無いため、名前の突き合わせでは
+        // 地図に出せない。座標と細分区域名を一緒に持たせ、resolveStationPointsが
+        // マスタを引かずにそのまま使えるようにする。
+        latitude: d.lat, longitude: d.lon, areaName: area ?? null,
       });
     }
   }
