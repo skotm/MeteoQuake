@@ -41,15 +41,17 @@ export function formatCardTime(ms) {
 /* 観測スナップショット: 検知点(観測点ごとのピーク震度)から、その時点の観測結果を集計する。
    detections: [{ id, lat, lon, intensity }] intensity は計測震度(連続値)。
    areaCache: 観測点id → 細分区域名 のキャッシュ(Map)。呼び出し側が保持し、使い回す。
-   stationNameOf: 観測点id → 観測点名(一覧表示用)。無ければnullを返してよい。 */
-export function buildObservedSnapshot(detections, areasGeoJSON, areaCache, stationNameOf) {
+   stationNameOf: 観測点id → 観測点名(一覧表示用)。無ければnullを返してよい。
+   opts.excludeFromMax: 最大震度の集計から除く検知点の判定(S-net等の海底観測点)。
+   除かれた点も、地域集計と観測点一覧には残る(最大震度にだけ含めない)。 */
+export function buildObservedSnapshot(detections, areasGeoJSON, areaCache, stationNameOf, opts) {
   const areaValues = new Map();
   const stationPoints = [];
   let maxValue = -Infinity;
   for (const d of detections || []) {
     const v = d?.intensity;
     if (!Number.isFinite(v)) continue;
-    if (v > maxValue) maxValue = v;
+    if (!(opts?.excludeFromMax?.(d) ?? false) && v > maxValue) maxValue = v;
     let area = areaCache?.get(d.id);
     if (area === undefined) {
       area = areasGeoJSON ? findAreaNameByPoint(areasGeoJSON, d.lat, d.lon) : null;
@@ -130,24 +132,23 @@ export function advanceSimInfo(state, ctx) {
     // 震度3未満のまま終了: 震度速報・震源に関する情報は出さず、③(確定)へ進む。
   }
 
+  // ② 震源に関する情報: 震度速報の後、推定が安定(confirmed)したら。終了時は安定を待たずに出す。
+  //    ①の続報より優先する(続報は次の機会に出す)。出せない場合は①の続報の判定へ進む。
+  if (state.stage === 1 && est && (est.confirmed || ended)) {
+    state.stage = 2;
+    state.destinationAt = now;
+    return { stage: "destination", correction: false };
+  }
+
   // ①' 震度速報の続報: 震度3以上の地域が増えた、または最大震度が上がったら、全体を出し直す。
-  //    震源に関する情報(②)を出した後は、広がりは③とその訂正で扱うため、ここでは出さない。
-  if (state.stage === 1 && !ended) {
+  //    ②(震源に関する情報)を出した後も、③(確定)が出るまでは続ける。③が出たら更新は止まる。
+  if ((state.stage === 1 || state.stage === 2) && !ended) {
     const grown = snapshot.promptAreas.some(a => !state.promptAreaNames.has(a.name));
     const maxRose = (INTENSITY_SCALE_CODE[snapshot.maxKey] ?? 0) > (INTENSITY_SCALE_CODE[state.promptMaxKey] ?? 0);
     if (grown || maxRose) {
       state.promptAreaNames = new Set(snapshot.promptAreas.map(a => a.name));
       state.promptMaxKey = snapshot.maxKey;
       return { stage: "prompt", correction: false };
-    }
-  }
-
-  // ② 震源に関する情報: 震度速報の後、推定が安定(confirmed)したら。終了時は安定を待たずに出す。
-  if (state.stage === 1) {
-    if (est && (est.confirmed || ended)) {
-      state.stage = 2;
-      state.destinationAt = now;
-      return { stage: "destination", correction: false };
     }
     return null;
   }
@@ -177,7 +178,9 @@ export function advanceSimInfo(state, ctx) {
    hypo: { lat, lon, magnitude(発表値), depthKm(発表値) } | null */
 export function buildSimInfoCard({ stage, eventId, originMs, issueMs, snapshot, hypo, place }) {
   const base = {
-    id: `simq_${eventId}_${stage}`,
+    // idは段階を通じて同じにする(段階ごとに変わると、選択中のカードを一覧から
+    // 見つけ直せず、詳細画面が閉じてしまうため)。
+    id: `simq_${eventId}`,
     time: formatCardTime(originMs),
     issueTime: formatCardTime(issueMs),
     stage,

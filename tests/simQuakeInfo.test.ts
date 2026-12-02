@@ -64,14 +64,16 @@ test("震度速報の続報: 震度3以上の地域が増えたら出し直し�
   assert.deepEqual(advanceSimInfo(st, ctxFor(grown)), { stage: "prompt", correction: false });
 });
 
-test("震源に関する情報: 推定が安定(confirmed)してから。確定の後は震度速報の続報は出ない", () => {
+test("震源に関する情報: 推定が安定(confirmed)してから。②の後も確定までは震度速報の続報が続く", () => {
   const st = createSimInfoState();
   const snap = snapOf(DETS_STRONG);
   advanceSimInfo(st, ctxFor(snap));
   assert.equal(advanceSimInfo(st, ctxFor(snap)), null); // confirmedでない
   assert.deepEqual(advanceSimInfo(st, ctxFor(snap, { est: { lat: 35.0, lon: 139.0, depthKm: 20, magnitude: 5.0, confirmed: true } })), { stage: "destination", correction: false });
+  // ②の後も、震度3以上の地域が増えたら震度速報の続報が出る(③が出るまで)
   const grown = snapOf([...DETS_STRONG, { id: 2, lat: 36.0, lon: 140.0, intensity: 3.4 }]);
-  assert.equal(advanceSimInfo(st, ctxFor(grown)), null); // ②の後は①の続報は出さない
+  assert.deepEqual(advanceSimInfo(st, ctxFor(grown)), { stage: "prompt", correction: false });
+  assert.equal(st.stage, 2); // 段階は②のまま(速報の続報で戻らない)
 });
 
 test("確定と訂正: 終了時に震源・震度に関する情報を出し、その後の変化は訂正になる", () => {
@@ -118,6 +120,15 @@ test("小さい地震: 震度3未満なら震度速報・震源情報は出ず�
   assert.equal(tiny.done, true);
 });
 
+test("最大震度: 海底観測点(S-net等)を除いて集計する。一覧と地域集計には残る", () => {
+  const snap = buildObservedSnapshot([
+    { id: 9, lat: 35.5, lon: 141.0, intensity: 5.6 }, // 海底の想定(除外対象)
+    { id: 1, lat: 35.0, lon: 139.0, intensity: 3.2 },
+  ], AREAS, new Map(), nameOf, { excludeFromMax: d => d.id === 9 });
+  assert.equal(snap.maxKey, "3"); // 陸の最大(3.2)が最大震度
+  assert.equal(snap.stationPoints.length, 2); // 一覧には海底も残る
+});
+
 test("カード: 段階ごとの形(震度速報は震源調査中・地域単位、震源情報は震度分布なし、確定は観測点一覧)", () => {
   const snap = snapOf(DETS_STRONG);
   const pub = publishedHypo({ lat: 35.0, lon: 139.0, depthKm: 24, magnitude: 5.04 }, "テスト湾");
@@ -139,4 +150,6 @@ test("カード: 段階ごとの形(震度速報は震源調査中・地域単�
   assert.equal(detail.points[0].isArea, false);
   assert.equal(detail.points[0].addr, "観測点1");
   assert.equal(detail.time, prompt.time); // 発生時刻は段階を通じて同じ(マージのキー)
+  assert.equal(prompt.id, dest.id); // idも段階を通じて同じ(選択中のカードを見失わないため)
+  assert.equal(dest.id, detail.id);
 });

@@ -1671,6 +1671,7 @@ export default function App() {
     {
       const infoTrack = simInfoTrackRef.current;
       const stationNames = new Map((realtimeStream.stations || []).map(s => [s.id, s.name]));
+      const stationSources = new Map((realtimeStream.stations || []).map(s => [s.id, s.source]));
       const infoEventIds = new Set([...epicenterEstimates.keys(), ...infoTrack.keys()]);
       for (const eventId of infoEventIds) {
         let tr = infoTrack.get(eventId);
@@ -1703,7 +1704,9 @@ export default function App() {
           if (Number.isFinite(v) && v > EEW_RULES.END_QUIET_INTENSITY) { shakingNow = true; break; }
         }
         if (shakingNow) tr.lastShakingAt = now;
-        const snapshot = buildObservedSnapshot(tr.lastDetections, geo.areas, tr.areaCache, id => stationNames.get(id) ?? null);
+        // 最大震度にはS-net等の海底観測点を含めない(陸の観測点の最大が最大震度)。
+        const snapshot = buildObservedSnapshot(tr.lastDetections, geo.areas, tr.areaCache, id => stationNames.get(id) ?? null,
+          { excludeFromMax: d => stationSources.get(d.id) === "snet" });
         const hypoSrc = est ?? tr.lastEst;
         const place = hypoSrc && geo.epicenters ? findEpicenterNameByPoint(geo.epicenters, hypoSrc.lat, hypoSrc.lon) : null;
         const pub = publishedHypo(hypoSrc, place);
