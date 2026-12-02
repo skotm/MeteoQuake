@@ -144,6 +144,8 @@ test("発表値と内部値: 内部値が±0.05以上動いて発表値が同じ
 
 test("終了条件の定数: 検知から600秒。揺れが収まった場合の最低経過時間はMが大きいほど長い(仮置き)", () => {
   assert.equal(EEW_RULES.END_MAX_MS, 600000);
+  assert.equal(EEW_RULES.END_QUIET_INTENSITY, 2.0); // 最終報: 計測震度2.0以下が30秒続いたら
+  assert.equal(EEW_RULES.END_QUIET_MS, 30000);
   assert.ok(endMinElapsedMs(7) > endMinElapsedMs(4));
   assert.ok(endMinElapsedMs(9) <= 120000);
 });
