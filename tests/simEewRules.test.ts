@@ -168,3 +168,17 @@ test("カードに載せる地域は警報の対象地域だけ。予報の段�
   const f4 = mk(f3.state, [["A", 4.6], ["E", 4.7], ["D", 3.7]]);
   assert.deepEqual(f4.display.areas.map((a: any) => a.name).sort(), ["A", "B", "D", "E"]);
 });
+
+test("定時報: 更新条件を満たさなければ通常はnull、periodic指定なら理由「定時報」で報を出す", () => {
+  const issued = first();
+  // 変化なし: 通常の評価では報を出さない
+  assert.equal(next(issued.state), null);
+  // 定時報: 内容が同じでも報を出し、理由は「定時報」だけ。状態は最新の内部値に進む
+  const periodic = evaluateReport(issued.state, latest({ magnitude: 5.02 }), { periodic: true })!;
+  assert.deepEqual(periodic.reasons, ["定時報"]);
+  assert.equal(periodic.state.raw.magnitude, 5.02);
+  assert.equal(periodic.state.pub.magnitude, issued.state.pub.magnitude);
+  // 第1報(prev=null)では定時報は使わない(発表条件を満たさなければnullのまま)
+  assert.equal(evaluateReport(null, latest({ magnitude: 3.0 }, [["A", 1.0]]), { periodic: true }), null);
+  assert.equal(EEW_RULES.PERIODIC_REPORT_MS, 10000);
+});
