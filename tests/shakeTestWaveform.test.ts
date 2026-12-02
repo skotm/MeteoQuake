@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   RESIDUAL_EVENT_SIGMA, RESIDUAL_STATION_SIGMA, RESIDUAL_WITHIN_SIGMA,
   WAVE_BASELINE_INTENSITY, buildSiteLookup, faultSamples, peakIntensityAt, prepareRealisticWaves, residualTerms, ruptureLengthKm,
-  siteAmplification, stableUnit, stationBaselineIntensity, waveValueAt, DEFAULT_FAULT,
+  siteAmplification, stableUnit, stationBaselineIntensity, waveValueAt, buildWaveProfile, DEFAULT_FAULT,
 } from "../src/engines/shakeTestWaveform";
 import { computeShakeTestValues, isShakeTestFinished, prepareShakeTest } from "../src/engines/shakeTestSimulation";
 import { setJmaTravelTimeTable, tableFromJSON } from "../src/engines/jmaTravelTime";
@@ -171,6 +171,18 @@ test("地盤: 柔らかく増幅の大きい地盤の観測点は、同じ距離
 test("揺れが届かない観測点(最終震度が平常値以下)は、データなしとして扱う。弱い地震で全国に広がらない", () => {
   const far = [{ id: 1, lat: 43.0, lon: 141.3 }];
   assert.equal(prepareRealisticWaves({ lat: 33.0, lon: 130.0, magnitude: 2.5, depth: 10 }, far).size, 0);
+});
+
+test("継続時間: 小〜中規模(M4.5)でも震源近くでは揺れがすぐには収まらない", () => {
+  // 以前の式では継続時間が10秒足らずで、ピークから数秒で半分以下まで落ちていた。
+  const w = buildWaveProfile({
+    stationId: 42, magnitude: 4.5, hypoKm: 25,
+    pSec: 25 / 6.8, sSec: 25 / 3.9, sLastSec: 25 / 3.9,
+    site: { avs: 400 }, offshore: false, baseline: -3,
+    residual: { event: 0, station: 0, within: 0 },
+  })!;
+  assert.ok(w.strongMs >= 5000, `強い揺れの継続 ${w.strongMs}ms`);
+  assert.ok(w.endMs - w.sArrivalMs >= 30000, `収まるまで ${(w.endMs - w.sArrivalMs) / 1000}秒`);
 });
 
 test("有限断層(M7.5): 断層の延長上にある観測点では、小震源が時間差で着くため揺れの継続が長くなる", () => {

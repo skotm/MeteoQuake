@@ -101,6 +101,26 @@ export function resolveStationPoints(points, stations, areasGeoJSON) {
       };
     }
 
+    // 座標を最初から持っている点(シミュレーションの観測点など、気象庁マスタに無い点)は、
+    // 名前の突き合わせをせず、その座標を使う。細分区域名があれば区域コードも引いておく
+    // (区域単位の塗り分けに使う)。
+    if (Number.isFinite(p.latitude) && Number.isFinite(p.longitude)) {
+      const features = p.areaName ? findAreaFeaturesByName(areasGeoJSON, p.areaName) : [];
+      const areaCodes = features.map(f => f.properties?.code).filter(c => c != null);
+      return {
+        pref: p.pref,
+        addr: p.addr,
+        city: null,
+        cityCode: null,
+        intensityKey: maxScaleToIntensityKey(p.scale),
+        latitude: p.latitude,
+        longitude: p.longitude,
+        areaCode: areaCodes[0] || null,
+        areaCodes,
+        isArea: false,
+      };
+    }
+
     const station = matchStation(stations, p);
     if (!station) {
       // eslint-disable-next-line no-console

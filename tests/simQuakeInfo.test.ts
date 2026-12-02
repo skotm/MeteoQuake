@@ -29,6 +29,12 @@ test("観測スナップショット: 地域ごとの最大震度・震度速報
   assert.equal(snap.stationPoints.length, 3);
   assert.equal(snap.stationPoints[0].addr, "観測点3"); // 強い順
   assert.equal(snap.stationPoints[0].isArea, false);
+  // 地図表示のため、座標と細分区域名も一緒に持つ(気象庁マスタに無い観測点のため)
+  assert.equal(snap.stationPoints[0].latitude, 34.0);
+  assert.equal(snap.stationPoints[0].longitude, 138.0);
+  assert.equal(snap.stationPoints[0].areaName, null); // 地域外の観測点
+  const pA = snap.stationPoints.find(p => p.addr === "観測点1")!;
+  assert.equal(pA.areaName, "地域A");
 });
 
 const ORIGIN = 1_000_000;

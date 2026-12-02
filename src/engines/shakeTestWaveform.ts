@@ -349,12 +349,15 @@ export function buildWaveProfile(input: WaveInput): WaveProfile | null {
   const riseMs = clamp(1100 + 13 * hypoKm + 500 * soft01 + 150 * Math.max(M - 6, 0), 1000, 5500);
   // 揺れの継続時間(秒): Mが大きいほど長く、最終震度が大きいほど長い(大きな揺れほど長く続き、収まるまでも長くかかる)。
   // 有限断層では、小震源のS波が着く時間差の分だけ延びる。沖合は長め。距離そのものの影響は小さい。
+  // Mへの依存は緩やかにしてある: 小〜中規模でも、震源近くの揺れは散乱(コーダ)のため
+  // ある程度の時間続く。以前の式(14+15*(M-5), 下限8秒)では、M4〜5級だと継続時間が
+  // 10秒足らずになり、ピークから数秒で半分以下まで落ちて「減衰が速すぎる」見え方だった。
   const spreadSec = clamp((input.sLastSec - input.sSec) * 0.5, 0, 60);
-  const intensityFactor = 0.5 + 0.2 * clamp(peak, 0, 7); // 最終震度0で0.5倍、2.5で1.0倍、5で1.5倍、7で1.9倍
-  const durationSec = (clamp(14 + 15 * (M - 5), 8, 120) + clamp(0.05 * hypoKm, 0, 12) + spreadSec)
+  const intensityFactor = 0.65 + 0.19 * clamp(peak, 0, 7); // 最終震度0で0.65倍、2.6で約1.15倍、5で1.6倍、7で約2.0倍
+  const durationSec = (clamp(22 + 11 * (M - 5), 14, 120) + clamp(0.05 * hypoKm, 0, 12) + spreadSec)
     * intensityFactor * (input.offshore ? 1.2 : 1);
   const strongMs = durationSec * 1000 * 0.3;   // ピーク付近の強い揺れが続く時間
-  const tailMs = (durationSec * 1000) / 3.2;   // その後の減衰の時間スケール(大きな揺れほど、収まるまでが長い)
+  const tailMs = (durationSec * 1000) / 2.9;   // その後の減衰の時間スケール(大きな揺れほど、収まるまでが長い)
   // 終了: 自分の基線との差が約0.4まで戻った時(2成分のうち遅い成分で見積もる)。揺れが大きいほど、そこまで戻るのに長くかかる。
   const endEnv = clamp(0.4 / (peak - baseline), 0.005, 0.1);
   const endMs = sArrivalMs + riseMs + strongMs + tailMs * TAIL_SLOW_SCALE * Math.log(TAIL_SLOW_WEIGHT / endEnv);
