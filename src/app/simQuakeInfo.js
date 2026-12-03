@@ -36,6 +36,8 @@ export const SIM_INFO_RULES = Object.freeze({
   // 震源に関する情報と震源・震度に関する情報を同時に出さないための最小間隔。
   // 終了時に②が初めて出る場合でも、③はこの時間が過ぎてから出す。
   DESTINATION_DETAIL_GAP_MS: 10000,
+  // 震源に関する情報は、震度速報(第1報)から最短でもこの時間は空けて発表する。
+  DESTINATION_MIN_AFTER_PROMPT_MS: 30000,
 });
 
 function pad2(n) { return String(n).padStart(2, "0"); }
@@ -110,6 +112,7 @@ export function createSimInfoState() {
     promptAreaNames: new Set(),
     promptMaxKey: null,
     lastPromptAt: null, // 最後に震度速報(第1報・続報)を出した時刻(最小間隔の判定用)
+    promptAt: null, // 震度速報の第1報を出した時刻(②の最短間隔の判定用)
     detailSignature: null,
     destinationAt: null, // 震源に関する情報を出した時刻(③との間隔の判定用)
     done: false, // これ以上は出さない(観測が小さすぎる・訂正の猶予を過ぎた等)
@@ -137,6 +140,7 @@ export function advanceSimInfo(state, ctx) {
       state.promptAreaNames = new Set(snapshot.promptAreas.map(a => a.name));
       state.promptMaxKey = snapshot.maxKey;
       state.lastPromptAt = now;
+      state.promptAt = now;
       return { stage: "prompt", correction: false };
     }
     if (!ended) return null;
@@ -144,8 +148,10 @@ export function advanceSimInfo(state, ctx) {
   }
 
   // ② 震源に関する情報: 震度速報の後、推定が安定(confirmed)したら。終了時は安定を待たずに出す。
-  //    ①の続報より優先する(続報は次の機会に出す)。出せない場合は①の続報の判定へ進む。
-  if (state.stage === 1 && est && (est.confirmed || ended)) {
+  //    ただし、震度速報(第1報)から最短30秒は空ける。①の続報より優先する
+  //    (続報は次の機会に出す)。出せない場合は①の続報の判定へ進む。
+  if (state.stage === 1 && est && (est.confirmed || ended)
+    && (state.promptAt == null || now - state.promptAt >= SIM_INFO_RULES.DESTINATION_MIN_AFTER_PROMPT_MS)) {
     state.stage = 2;
     state.destinationAt = now;
     return { stage: "destination", correction: false };
@@ -163,6 +169,7 @@ export function advanceSimInfo(state, ctx) {
       state.promptAreaNames = new Set(snapshot.promptAreas.map(a => a.name));
       state.promptMaxKey = snapshot.maxKey;
       state.lastPromptAt = now;
+      state.promptAt = now;
       return { stage: "prompt", correction: false };
     }
     return null;
@@ -172,6 +179,9 @@ export function advanceSimInfo(state, ctx) {
   //    ①②を飛ばして、これが最初で最後の発表になる)。
   if (state.stage < 3) {
     if (!ended) return null;
+    // 震度速報だけ出ている段階(②がまだ)では、③は出さない。②を先に出す
+    // (震度3未満で①②とも無いまま終わった場合は、stage 0から直接③でよい)。
+    if (state.stage === 1) return null;
     // ②と同時には出さない: ②を出してから一定時間は空ける(終了時に②が初めて出た場合も同じ)。
     if (state.destinationAt != null && now - state.destinationAt < SIM_INFO_RULES.DESTINATION_DETAIL_GAP_MS) return null;
     if (snapshot.maxValue < SIM_INFO_RULES.DETAIL_MIN_INTENSITY) { state.done = true; return null; }

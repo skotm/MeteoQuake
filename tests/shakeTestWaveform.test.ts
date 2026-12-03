@@ -169,9 +169,14 @@ test("地盤: 柔らかく増幅の大きい地盤の観測点は、同じ距離
   assert.ok(soft.get(1)!.peak > hard.get(1)!.peak + 0.4);
 });
 
-test("揺れが届かない観測点(最終震度が平常値以下)は、データなしとして扱う。弱い地震で全国に広がらない", () => {
+test("揺れが届かない観測点は、解析には出ず、地図表示でのみ平常値が出る。弱い地震で全国に広がらない", () => {
   const far = [{ id: 1, lat: 43.0, lon: 141.3 }];
-  assert.equal(prepareRealisticWaves({ lat: 33.0, lon: 130.0, magnitude: 2.5, depth: 10 }, far).size, 0);
+  const waves = prepareRealisticWaves({ lat: 33.0, lon: 130.0, magnitude: 2.5, depth: 10 }, far);
+  assert.equal(waves.size, 1); // 平常値表示用のプロフィールは残る
+  assert.equal(computeShakeTestValues(waves, 60_000).size, 0); // 解析(検知・推定)には出ない
+  const display = computeShakeTestValues(waves, 60_000, { includePreArrival: true });
+  assert.equal(display.size, 1);
+  assert.ok(Math.abs(display.get(1)! - WAVE_BASELINE_INTENSITY) <= 0.1);
 });
 
 test("波形: 値は平常値の床(-3.0)を下回らない(到達前・減衰後も点滅しない)", () => {

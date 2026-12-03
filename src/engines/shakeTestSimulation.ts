@@ -172,8 +172,13 @@ export function prepareShakeTest(quake, stations, options: PrepareOptions = {}) 
     // 「P波到達で peak*0.25 まで上げる」処理を掛けていたため、peakが負の遠方の観測点が、
     // 平常値(-3.0)より高い値(例: peak=-6 → -1.5)まで上がってしまい、弱い地震
     // (M2.5以下)のテストで、全国の観測点が同時に「上昇」して、全国規模の検知になっていた。
-    // 揺れが届かない観測点は、データなし(観測値が変わらない)として扱う。
-    if (peak <= BASELINE_INTENSITY) continue;
+    // 揺れが届かない観測点は、観測値が変わらない(平常値のまま)。検知・推定に渡す値
+    // には含めず、地図表示(includePreArrival)でのみ平常値として出すため、
+    // 到達時刻を無限大にしたプロフィールで残す。
+    if (peak <= BASELINE_INTENSITY) {
+      perStation.set(s.id, { peak: BASELINE_INTENSITY, pArrivalMs: Infinity, sArrivalMs: Infinity });
+      continue;
+    }
     const tt = travelTable ? lookupJmaTravelTime(travelTable, distKm, depth) : null;
     const pArrivalMs = tt ? tt.pTimeSec * 1000 : travelTimeMs(distKm, depth, P_WAVE_SPEED_KM_S);
     const sArrivalMs = tt?.sTimeSec != null ? tt.sTimeSec * 1000 : travelTimeMs(distKm, depth, S_WAVE_SPEED_KM_S);
@@ -247,7 +252,8 @@ export function isShakeTestFinished(perStation, elapsedMs) {
   for (const st of perStation.values()) {
     if (st.model === "realistic") { latestFinishMs = Math.max(latestFinishMs, st.endMs); continue; }
     const finishMs = st.sArrivalMs + RISE_DURATION_MS + HOLD_DURATION_MS + DECAY_DURATION_MS * decayDurationScale(st.peak);
-    latestFinishMs = Math.max(latestFinishMs, finishMs);
+    // 到達時刻が無限大のプロフィール(揺れが届かない観測点の平常値表示用)は、終了判定に含めない。
+    if (Number.isFinite(finishMs)) latestFinishMs = Math.max(latestFinishMs, finishMs);
   }
   return elapsedMs > latestFinishMs + 3000;
 }
