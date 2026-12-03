@@ -447,11 +447,11 @@ export interface RealisticOptions {
   // ── 実況の乱れ(欠測・遅延・ノイズ)。いずれもseedと観測点で決定的に決まる ──
   dropoutRate?: number;                                             // 欠測する観測点の割合(既定0.02。0で無効)
   latency?: { baseMs?: number; meanMs?: number; maxMs?: number } | false; // 観測点ごとの配信遅延(既定 base400ms+指数分布 平均600ms、上限3000ms。falseで無効)
-  spikeRate?: number;                                               // イベント中にスパイクノイズが出る観測点の割合(既定0.002。0で無効)
+  spikeRate?: number;                                               // イベント中にスパイクノイズが出る観測点の割合(既定0.0007。0で無効)
 }
 
 export const DEFAULT_DROPOUT_RATE = 0.02;
-export const DEFAULT_SPIKE_RATE = 0.002; // 0.2%: 1%では地図上で跳ねる点が頻繁に見えたため下げた
+export const DEFAULT_SPIKE_RATE = 0.0007; // 0.07%: 地図上で跳ねる点が目立たない頻度に調整
 
 // 揺れが届かない観測点に、スパイクだけのプロフィールを付けるための最小プロフィール。
 // 本体の揺れは基線のまま(peak=baseline)で、スパイクの時間帯だけ値が盛り上がる。
