@@ -174,6 +174,16 @@ test("揺れが届かない観測点(最終震度が平常値以下)は、デー
   assert.equal(prepareRealisticWaves({ lat: 33.0, lon: 130.0, magnitude: 2.5, depth: 10 }, far).size, 0);
 });
 
+test("波形: 値は平常値の床(-3.0)を下回らない(到達前・減衰後も点滅しない)", () => {
+  const waves = prepareRealisticWaves(quake, stations, { dropoutRate: 0, spikeRate: 0, latency: false });
+  for (const st of waves.values()) {
+    for (let t = 0; t <= st.endMs; t += 997) {
+      const v = waveValueAt(st, t)!;
+      assert.ok(v >= WAVE_BASELINE_INTENSITY - 1e-9, `t=${t}で床を下回った: ${v}`);
+    }
+  }
+});
+
 test("computeShakeTestValues: 到達前の観測点は既定では含めず、includePreArrivalで平常値が入る", () => {
   const waves = prepareRealisticWaves(quake, stations, { dropoutRate: 0, spikeRate: 0, latency: false });
   const analysis = computeShakeTestValues(waves, 0);

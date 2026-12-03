@@ -426,7 +426,10 @@ export function waveValueAt(st: WaveProfile, elapsedMs: number): number | undefi
       level = base + (st.peak - base) * env * (1 - st.fluctAmp * w);
     }
   }
-  const value = level + noise;
+  // 平常値の床(-3.0)を下回らないようにする。基線が床ちょうどの観測点では、揺らぎで
+  // 値が床を出入りし、地図の表示しきい値(-3.0)をまたいで点が点滅してしまうため。
+  // 実際の強震モニタの値も、この尺度では-3.0が下限になる。
+  const value = Math.max(level + noise, WAVE_BASELINE_INTENSITY);
   return spikeValue != null ? Math.max(value, spikeValue) : value;
 }
 
