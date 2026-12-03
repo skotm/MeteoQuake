@@ -12,8 +12,8 @@ import { publishedDepthKm, publishedMagnitude } from "./simEewRules";
    統合される前提。シミュレーション由来の情報であることは isTest / isSimInfo で示す。
 
    震源・Mは震源推定の最終値(発表値の刻みに丸めたもの)を使う。津波については、
-   シミュレーションに津波の評価が無いため、震度速報・震源に関する情報では「調査中」
-   (Checking)のままにし、震源・震度に関する情報では津波情報そのものを表示しない
+   シミュレーションに津波の評価が無いため、震度速報では「調査中」(Checking)のままにし、
+   震源に関する情報・震源・震度に関する情報では津波情報そのものを表示しない
    (domesticTsunami: null。表示側もこの組み合わせでは津波行を出さない)。
    ───────────────────────────────────────────────────── */
 export const SIM_INFO_RULES = Object.freeze({
@@ -211,7 +211,7 @@ export function buildSimInfoCard({ stage, eventId, originMs, issueMs, snapshot, 
     stage,
     isForeign: false,
     longPeriod: null,
-    domesticTsunami: "Checking", // 津波の評価はシミュレーションに無いため、常に調査中のまま
+    domesticTsunami: "Checking", // 津波の評価はシミュレーションに無いため、震度速報では調査中のまま
     freeFormComment: null,
     isTest: true,
     isSimInfo: true,
@@ -230,6 +230,9 @@ export function buildSimInfoCard({ stage, eventId, originMs, issueMs, snapshot, 
   if (stage === "destination") {
     return {
       ...base,
+      // 震源に関する情報では津波情報を表示しない(mergeQuakeCardsは新しい段階の値を
+      // 採用するので、震度速報の「調査中」もここで消える)。
+      domesticTsunami: null,
       place: place || "震源地不明",
       maxIntensity: "?",
       magnitude: hypo?.magnitude ?? null, depth: hypo?.depthKm ?? null,
@@ -237,8 +240,7 @@ export function buildSimInfoCard({ stage, eventId, originMs, issueMs, snapshot, 
       points: [],
     };
   }
-  // detail(確定・訂正)。津波情報は表示しないため domesticTsunami は null
-  // (mergeQuakeCardsは新しい段階の値を採用するので、確定後は①②の「調査中」も消える)。
+  // detail(確定・訂正)。津波情報は表示しないため domesticTsunami は null(②と同じ)。
   return {
     ...base,
     domesticTsunami: null,

@@ -173,8 +173,8 @@ test("カード: 段階ごとの形(震度速報は震源調査中・地域単�
   assert.deepEqual(dest.points, []);
   const detail = buildSimInfoCard({ stage: "detail", eventId: 7, originMs: ORIGIN, issueMs: ORIGIN + 200000, snapshot: snap, hypo: pub, place: "テスト湾" });
   assert.equal(detail.domesticTsunami, null); // 確定では津波情報を表示しない
-  assert.equal(prompt.domesticTsunami, "Checking"); // 震度速報・震源情報は調査中のまま
-  assert.equal(dest.domesticTsunami, "Checking");
+  assert.equal(prompt.domesticTsunami, "Checking"); // 震度速報は調査中のまま
+  assert.equal(dest.domesticTsunami, null); // 震源に関する情報では津波情報を表示しない
   assert.equal(detail.points[0].isArea, false);
   assert.equal(detail.points[0].addr, "観測点1");
   assert.equal(detail.time, prompt.time); // 発生時刻は段階を通じて同じ(マージのキー)
