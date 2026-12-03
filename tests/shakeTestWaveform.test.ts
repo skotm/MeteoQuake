@@ -90,11 +90,12 @@ test("波形: 同じ入力なら毎回同じ(観測点ごとの揺らぎは固�
   assert.notEqual(stableUnit("x"), stableUnit("y"));
 });
 
-test("波形: P波の前はデータなし。P波の段階は弱く、S波の後にピークへ立ち上がり、その後は平常値近くまで減衰する", () => {
+test("波形: P波の前は平常値(基線+揺らぎ)。P波の段階は弱く、S波の後にピークへ立ち上がり、その後は平常値近くまで減衰する", () => {
   const waves = prepareRealisticWaves(quake, stations);
   const st = [...waves.values()].find(w => w.peak > 3)!;
   assert.ok(st);
-  assert.equal(waveValueAt(st, st.pArrivalMs - 1), undefined);
+  const beforeP = waveValueAt(st, st.pArrivalMs - 1)!;
+  assert.ok(Math.abs(beforeP - st.baseline) <= st.noiseAmp + 1e-9, "到達前は基線±揺らぎの範囲");
   const justBeforeS = waveValueAt(st, st.sArrivalMs - 1)!;
   assert.ok(justBeforeS < st.peak - 0.5, "P波の段階はピークより十分に弱い");
   assert.ok(justBeforeS < 3.2, "P波の段階の震度は約2.4〜3.0までに収まる(ノイズ込み)");
@@ -171,6 +172,15 @@ test("地盤: 柔らかく増幅の大きい地盤の観測点は、同じ距離
 test("揺れが届かない観測点(最終震度が平常値以下)は、データなしとして扱う。弱い地震で全国に広がらない", () => {
   const far = [{ id: 1, lat: 43.0, lon: 141.3 }];
   assert.equal(prepareRealisticWaves({ lat: 33.0, lon: 130.0, magnitude: 2.5, depth: 10 }, far).size, 0);
+});
+
+test("computeShakeTestValues: 到達前の観測点は既定では含めず、includePreArrivalで平常値が入る", () => {
+  const waves = prepareRealisticWaves(quake, stations, { dropoutRate: 0, spikeRate: 0, latency: false });
+  const analysis = computeShakeTestValues(waves, 0);
+  assert.equal(analysis.size, 0); // 開始直後はまだどこにも届いていない
+  const display = computeShakeTestValues(waves, 0, { includePreArrival: true });
+  assert.equal(display.size, waves.size); // 表示用は全観測点に平常値
+  for (const v of display.values()) assert.ok(v < 1, "平常値は検知・判定の閾値より十分低い");
 });
 
 test("継続時間: 小〜中規模(M4.5)でも震源近くでは揺れがすぐには収まらない", () => {

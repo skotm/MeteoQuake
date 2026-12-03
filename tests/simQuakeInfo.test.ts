@@ -61,7 +61,19 @@ test("震度速報の続報: 震度3以上の地域が増えたら出し直し�
   advanceSimInfo(st, ctxFor(snapOf(DETS_STRONG)));
   assert.equal(advanceSimInfo(st, ctxFor(snapOf(DETS_STRONG))), null);
   const grown = snapOf([...DETS_STRONG, { id: 2, lat: 36.0, lon: 140.0, intensity: 3.4 }]);
-  assert.deepEqual(advanceSimInfo(st, ctxFor(grown)), { stage: "prompt", correction: false });
+  const tNext = ORIGIN + 100_000 + SIM_INFO_RULES.PROMPT_MIN_INTERVAL_MS; // 続報は最低間隔を空けてから
+  assert.deepEqual(advanceSimInfo(st, ctxFor(grown, { now: tNext })), { stage: "prompt", correction: false });
+});
+
+test("震度速報の続報: 前回から最低10秒空ける(連続では出ない)", () => {
+  const st = createSimInfoState();
+  const t0 = ORIGIN + SIM_INFO_RULES.PROMPT_DELAY_MS;
+  advanceSimInfo(st, ctxFor(snapOf(DETS_STRONG), { now: t0 })); // 第1報
+  const grown = snapOf([...DETS_STRONG, { id: 2, lat: 36.0, lon: 140.0, intensity: 3.4 }]);
+  // 広がっても、間隔が空くまでは出ない
+  assert.equal(advanceSimInfo(st, ctxFor(grown, { now: t0 + SIM_INFO_RULES.PROMPT_MIN_INTERVAL_MS - 1 })), null);
+  // 間隔が過ぎれば出る(広がりの判定は保持されている)
+  assert.deepEqual(advanceSimInfo(st, ctxFor(grown, { now: t0 + SIM_INFO_RULES.PROMPT_MIN_INTERVAL_MS })), { stage: "prompt", correction: false });
 });
 
 test("震源に関する情報: 推定が安定(confirmed)してから。②の後も確定までは震度速報の続報が続く", () => {
@@ -72,7 +84,8 @@ test("震源に関する情報: 推定が安定(confirmed)してから。②の�
   assert.deepEqual(advanceSimInfo(st, ctxFor(snap, { est: { lat: 35.0, lon: 139.0, depthKm: 20, magnitude: 5.0, confirmed: true } })), { stage: "destination", correction: false });
   // ②の後も、震度3以上の地域が増えたら震度速報の続報が出る(③が出るまで)
   const grown = snapOf([...DETS_STRONG, { id: 2, lat: 36.0, lon: 140.0, intensity: 3.4 }]);
-  assert.deepEqual(advanceSimInfo(st, ctxFor(grown)), { stage: "prompt", correction: false });
+  const tNext = ORIGIN + 100_000 + SIM_INFO_RULES.PROMPT_MIN_INTERVAL_MS;
+  assert.deepEqual(advanceSimInfo(st, ctxFor(grown, { now: tNext })), { stage: "prompt", correction: false });
   assert.equal(st.stage, 2); // 段階は②のまま(速報の続報で戻らない)
 });
 

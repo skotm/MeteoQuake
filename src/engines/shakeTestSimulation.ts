@@ -184,18 +184,27 @@ export function prepareShakeTest(quake, stations, options: PrepareOptions = {}) 
 
 /**
  * 経過時間(ms)から、その時点での観測点ごとの震度相当値を計算する。
- * 戻り値はrealtimeValuesと同じ形のMap(P波がまだ届いていない観測点は
- * キー自体を含めない = 「データなし」として扱われる)。
+ * 戻り値はrealtimeValuesと同じ形のMap。
+ * 既定では、P波がまだ届いていない観測点は含めない(検知・推定に使うため:
+ * 到達前から全観測点に平常値が入ると、検知エンジンの反応開始時刻の追跡が
+ * 乱れてイベントが取り下げられることがある)。
+ * opts.includePreArrival=true の時は、到達前の観測点にも平常値を入れる
+ * (地図表示専用。全観測点を常時表示するために使う)。
  */
-export function computeShakeTestValues(perStation, elapsedMs) {
+export function computeShakeTestValues(perStation, elapsedMs, opts) {
+  const includePreArrival = opts?.includePreArrival === true;
   const values = new Map();
   for (const [id, st] of perStation) {
     if (st.model === "realistic") {
+      if (!includePreArrival && elapsedMs < st.pArrivalMs) continue;
       const v = waveValueAt(st, elapsedMs);
       if (v !== undefined) values.set(id, v);
       continue;
     }
-    if (elapsedMs < st.pArrivalMs) continue;
+    if (elapsedMs < st.pArrivalMs) {
+      if (includePreArrival) values.set(id, BASELINE_INTENSITY);
+      continue;
+    }
     // P波の段階で到達するレベル。peakが0以上なら従来どおりpeakの25%。peakが負(平常値より
     // わずかに高い程度の弱い揺れ)の場合は、peak*0.25ではpeakを上回ってしまうので、
     // peakそのものにする(P波の段階でpeakを超えない)。
