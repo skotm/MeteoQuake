@@ -19,6 +19,8 @@ import { publishedDepthKm, publishedMagnitude } from "./simEewRules";
 export const SIM_INFO_RULES = Object.freeze({
   // 震度速報の第1報: 発生(推定の発生時刻)からこの時間が過ぎてから出す(1分10秒)。
   PROMPT_DELAY_MS: 70000,
+  // 震度速報どうしの最小間隔: 続報が連続で出ないよう、第1報・続報の間は最低この時間を空ける。
+  PROMPT_MIN_INTERVAL_MS: 10000,
   // 震度速報・震源に関する情報の条件: この計測震度以上を観測した地域があること(震度3)。
   PROMPT_MIN_INTENSITY: 3.0,
   // 震源・震度に関する情報の条件と、観測点一覧に載せる下限(震度1 = 計測震度0.5)。
@@ -101,6 +103,7 @@ export function createSimInfoState() {
     stage: 0, // 0: 未発表, 1: 震度速報, 2: 震源に関する情報, 3: 震源・震度に関する情報(確定)
     promptAreaNames: new Set(),
     promptMaxKey: null,
+    lastPromptAt: null, // 最後に震度速報(第1報・続報)を出した時刻(最小間隔の判定用)
     detailSignature: null,
     destinationAt: null, // 震源に関する情報を出した時刻(③との間隔の判定用)
     done: false, // これ以上は出さない(観測が小さすぎる・訂正の猶予を過ぎた等)
@@ -126,6 +129,7 @@ export function advanceSimInfo(state, ctx) {
       state.stage = 1;
       state.promptAreaNames = new Set(snapshot.promptAreas.map(a => a.name));
       state.promptMaxKey = snapshot.maxKey;
+      state.lastPromptAt = now;
       return { stage: "prompt", correction: false };
     }
     if (!ended) return null;
@@ -146,8 +150,12 @@ export function advanceSimInfo(state, ctx) {
     const grown = snapshot.promptAreas.some(a => !state.promptAreaNames.has(a.name));
     const maxRose = (INTENSITY_SCALE_CODE[snapshot.maxKey] ?? 0) > (INTENSITY_SCALE_CODE[state.promptMaxKey] ?? 0);
     if (grown || maxRose) {
+      // 続報が連続で出ないよう、前回の震度速報から最低間隔を空ける。
+      // 間隔を待っている間も広がりの判定は保持されるため、続報が漏れることはない。
+      if (state.lastPromptAt != null && now - state.lastPromptAt < SIM_INFO_RULES.PROMPT_MIN_INTERVAL_MS) return null;
       state.promptAreaNames = new Set(snapshot.promptAreas.map(a => a.name));
       state.promptMaxKey = snapshot.maxKey;
+      state.lastPromptAt = now;
       return { stage: "prompt", correction: false };
     }
     return null;
