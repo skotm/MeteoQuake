@@ -453,6 +453,26 @@ export interface RealisticOptions {
 export const DEFAULT_DROPOUT_RATE = 0.02;
 export const DEFAULT_SPIKE_RATE = 0.0007; // 0.07%: 地図上で跳ねる点が目立たない頻度に調整
 
+// 揺れが届かない観測点に、平常値だけのプロフィールを付けるための最小プロフィール。
+// 到達時刻は無限大にしてあるため、検知・推定に渡す値には決して含まれず、
+// 地図表示(includePreArrival)でのみ平常値として出る。終了時刻は0で、テストの
+// 終了判定(isShakeTestFinished)を引き延ばさない。
+function baselineOnlyProfile(stationId: number | string, baseline: number, residual: ResidualTerms): WaveProfile {
+  const u = (k: string) => stableUnit(`${stationId}:${k}`);
+  return {
+    model: "realistic",
+    peak: baseline, pLevel: baseline,
+    pArrivalMs: Infinity, sArrivalMs: Infinity,
+    riseMs: 1, strongMs: 0, tailMs: 800,
+    endMs: 0,
+    surge: 0.9, fluctAmp: 0, fluctPeriodMs: 3000,
+    noiseAmp: 0.03 + 0.05 * Math.max(0, baseline - WAVE_BASELINE_INTENSITY),
+    noisePhase1: u("n1") * 2 * Math.PI, noisePhase2: u("n2") * 2 * Math.PI,
+    noisePeriod1Ms: 3000 + 4000 * u("np1"), noisePeriod2Ms: 900 + 1400 * u("np2"),
+    baseline, residual,
+  };
+}
+
 // 揺れが届かない観測点に、スパイクだけのプロフィールを付けるための最小プロフィール。
 // 本体の揺れは基線のまま(peak=baseline)で、スパイクの時間帯だけ値が盛り上がる。
 function spikeOnlyProfile(stationId: number | string, baseline: number, residual: ResidualTerms, spike: NoiseSpike): WaveProfile {
@@ -547,6 +567,9 @@ export function prepareRealisticWaves(
     } else if (spike) {
       // 揺れが届かない観測点でも、スパイクだけは観測される。
       out.set(s.id, spikeOnlyProfile(s.id, baseline, residual, spike));
+    } else {
+      // 揺れが届かない観測点: 観測自体は続いているので、平常値表示用に残す。
+      out.set(s.id, baselineOnlyProfile(s.id, baseline, residual));
     }
   }
   return out;
