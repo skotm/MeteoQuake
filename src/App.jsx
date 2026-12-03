@@ -1420,6 +1420,21 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [realtimeStream.values, shakeTests, shakeTestTick, replayPlayer.loaded, replayPlayer.values]);
 
+  // 地図表示専用の実況値: 検知・推定に使うeffectiveRealtimeValuesは従来どおり
+  // 「波が届いた観測点だけ」だが、地図ではテスト開始直後から全観測点を表示したいため、
+  // 到達前の観測点には平常値を補って表示する(検知には渡さない)。
+  const displayRealtimeValues = useMemo(() => {
+    if (replayPlayer.loaded || shakeTests.length === 0) return effectiveRealtimeValues;
+    const now = Date.now();
+    const display = new Map(effectiveRealtimeValues);
+    for (const test of shakeTests) {
+      const overlay = computeShakeTestValues(test.perStation, now - test.startedAt, { includePreArrival: true });
+      for (const [id, v] of overlay) if (!display.has(id)) display.set(id, v);
+    }
+    return display;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveRealtimeValues, shakeTests, shakeTestTick, replayPlayer.loaded]);
+
   /* ─────────────────────────────────────────────────────
      地震検知テスト連動の緊急地震速報シミュレーション(非推奨・自己責任の実験的機能)
      MeteoQuakeの震源推定(epicenterEstimates)を、テストEEW(testEews)として表示する。
@@ -1686,6 +1701,7 @@ export default function App() {
           tr = {
             testId: owner.id, state: createSimInfoState(), areaCache: new Map(),
             firstAt: now, lastSeenAt: now, lastShakingAt: now,
+            lastGe2At: null, lastGrowthAt: now, lastDetCount: ev?.detections?.length ?? 0,
             originMs: Number.isFinite(est.originTime) ? est.originTime : now,
             lastEst: est, lastDetections: ev?.detections ?? [],
           };
@@ -1696,14 +1712,18 @@ export default function App() {
           tr.lastEst = est;
           if (Number.isFinite(est.originTime)) tr.originMs = est.originTime;
         }
-        if (ev?.detections) tr.lastDetections = ev.detections;
-        // 終了判定(EEWと同じ条件を、イベントごとに見る): 検知点の観測点で揺れが続いているか
-        let shakingNow = false;
+        if (ev?.detections) {
+          // 検知点が増えている間は、まだ観測が広がっている(確定の20秒を数え直す)。
+          if (ev.detections.length > tr.lastDetCount) { tr.lastGrowthAt = now; tr.lastDetCount = ev.detections.length; }
+          tr.lastDetections = ev.detections;
+        }
+        // 確定の判定用: 計測震度2.0以上の観測点が今あるか(EEWの終了条件とは独立に数える)
+        let ge2Now = false;
         for (const d of tr.lastDetections) {
           const v = effectiveRealtimeValues.get(d.id);
-          if (Number.isFinite(v) && v > EEW_RULES.END_QUIET_INTENSITY) { shakingNow = true; break; }
+          if (Number.isFinite(v) && v >= SIM_INFO_RULES.DETAIL_QUIET_INTENSITY) { ge2Now = true; break; }
         }
-        if (shakingNow) tr.lastShakingAt = now;
+        if (ge2Now) tr.lastGe2At = now;
         // 最大震度にはS-net等の海底観測点を含めない(陸の観測点の最大が最大震度)。
         const snapshot = buildObservedSnapshot(tr.lastDetections, geo.areas, tr.areaCache, id => stationNames.get(id) ?? null,
           { excludeFromMax: d => stationSources.get(d.id) === "snet" });
@@ -1711,8 +1731,10 @@ export default function App() {
         const place = hypoSrc && geo.epicenters ? findEpicenterNameByPoint(geo.epicenters, hypoSrc.lat, hypoSrc.lon) : null;
         const pub = publishedHypo(hypoSrc, place);
         const elapsed = now - tr.firstAt;
-        const ended = elapsed >= EEW_RULES.END_MAX_MS
-          || (elapsed >= endMinElapsedMs(hypoSrc?.magnitude ?? 0) && now - tr.lastShakingAt >= EEW_RULES.END_QUIET_MS);
+        // 終了(確定の条件): 2.0以上の観測点が無くなり、検知点の増加も止まってから20秒。
+        // どちらも起きていない追跡開始直後は、開始時刻を起点に数える。600秒で打ち切る。
+        const quietStart = Math.max(tr.lastGe2At ?? -Infinity, tr.lastGrowthAt ?? tr.firstAt);
+        const ended = elapsed >= SIM_INFO_RULES.DETAIL_MAX_MS || now - quietStart >= SIM_INFO_RULES.DETAIL_QUIET_MS;
         const gone = !est && !ev;
         if (tr.state.stage === 3 && gone && now - tr.lastSeenAt >= SIM_INFO_RULES.CORRECTION_GRACE_MS) tr.state.done = true;
         const ctx = {
@@ -3655,7 +3677,7 @@ export default function App() {
           eewDetailOpen={eewMapLegendVisible}
           showRealtimeMapLayers={showRealtimeMapLayers}
           realtimeStations={realtimeStream.stations}
-          realtimeValues={effectiveRealtimeValues}
+          realtimeValues={displayRealtimeValues}
           realtimeIntensityThreshold={realtimeIntensityThreshold}
           realtimeRisingEnabled={realtimeRisingEnabled}
           replayJmaColorEnabled={replayPlayer.loaded && replayJmaColorEnabled}

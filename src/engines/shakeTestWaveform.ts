@@ -388,14 +388,17 @@ export function waveValueAt(st: WaveProfile, elapsedMs: number): number | undefi
       spikeValue = (st.baseline ?? WAVE_BASELINE_INTENSITY) + st.spike.amp * bump;
     }
   }
-  if (elapsedMs < st.pArrivalMs) return spikeValue;
   const base = st.baseline ?? WAVE_BASELINE_INTENSITY;
   const noise = st.noiseAmp * (
     0.6 * Math.sin((2 * Math.PI * elapsedMs) / st.noisePeriod1Ms + st.noisePhase1) +
     0.4 * Math.sin((2 * Math.PI * elapsedMs) / st.noisePeriod2Ms + st.noisePhase2)
   );
   let level: number; // 平常値からの絶対値(ノイズを加える前)
-  if (elapsedMs < st.sArrivalMs) {
+  if (elapsedMs < st.pArrivalMs) {
+    // P波到達前: データなしではなく、その観測点の平常値(基線)を返す。
+    // 地図上で全観測点が常時表示され、波が届いた点から色が変わっていく(実際の強震モニタと同じ)。
+    level = base;
+  } else if (elapsedMs < st.sArrivalMs) {
     // P波〜S波: 素早い立ち上がり(約0.7秒)と、S波前の緩やかな上昇の合成
     const gap = Math.max(1, st.sArrivalMs - st.pArrivalMs);
     const u = (elapsedMs - st.pArrivalMs) / gap;
@@ -441,11 +444,11 @@ export interface RealisticOptions {
   // ── 実況の乱れ(欠測・遅延・ノイズ)。いずれもseedと観測点で決定的に決まる ──
   dropoutRate?: number;                                             // 欠測する観測点の割合(既定0.02。0で無効)
   latency?: { baseMs?: number; meanMs?: number; maxMs?: number } | false; // 観測点ごとの配信遅延(既定 base400ms+指数分布 平均600ms、上限3000ms。falseで無効)
-  spikeRate?: number;                                               // イベント中にスパイクノイズが出る観測点の割合(既定0.01。0で無効)
+  spikeRate?: number;                                               // イベント中にスパイクノイズが出る観測点の割合(既定0.002。0で無効)
 }
 
 export const DEFAULT_DROPOUT_RATE = 0.02;
-export const DEFAULT_SPIKE_RATE = 0.01;
+export const DEFAULT_SPIKE_RATE = 0.002; // 0.2%: 1%では地図上で跳ねる点が頻繁に見えたため下げた
 
 // 揺れが届かない観測点に、スパイクだけのプロフィールを付けるための最小プロフィール。
 // 本体の揺れは基線のまま(peak=baseline)で、スパイクの時間帯だけ値が盛り上がる。
