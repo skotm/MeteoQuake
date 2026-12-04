@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EpicenterEstimator, MAGNITUDE_MAX_UNLIMITED, limitMagnitudeGrowth, resolveMagnitudeMax } from "../src/engines/epicenterEstimation";
+import { AnalysisPipeline } from "../src/analysis/analysisPipeline";
+import { setJmaTravelTimeTable, tableFromJSON } from "../src/engines/jmaTravelTime";
+import { computeShakeTestValues, prepareShakeTest } from "../src/engines/shakeTestSimulation";
 import { createPeakIntensityModel } from "../src/engines/shakeTestSimulation";
 import { readFileSync } from "node:fs";
 import { buildSiteLookup, prepareRealisticWaves, waveValueAt } from "../src/engines/shakeTestWaveform";
@@ -187,4 +190,37 @@ test("断層の半分より遠い観測点が足りない間は、M8.0を超え�
   console.log("near only:", nearOnly, " all:", all);
   assert.ok(nearOnly <= 8.0 + 1e-9, `近い観測点だけでは、M8.0を超えない: M${nearOnly}`);
   assert.ok(all > 8.0, `遠くの観測点まで揺れが届けば、M8.0を超える: M${all}`);
+});
+
+// 浅い中規模の地震(淡路島付近・M7.2・深さ0km)で、検知点がごく少ない初報の推定が
+// 上限(M8.0)に走らないこと。アプリと同じ手順(揺れテストの波形→検知→推定のパイプライン)で
+// 実測すると、遠方ゲートがM8.0超の候補だけだった頃は、発生+3秒・検知点3点で M8.0 の推定が
+// 出て、+9秒・40点でも一瞬 M8.0 に戻った。ゲートをM5.5以上の候補すべてに広げたため、
+// 初報は小さめ(M5台)に出て、揺れの広がりとともに真値へ上がっていくはず。
+test("浅いM7.2(パイプライン): 初報の推定Mが上限に走らず、真値へ収束する", () => {
+  setJmaTravelTimeTable(tableFromJSON(JSON.parse(readFileSync(new URL("../public/jma-travel-time.json", import.meta.url), "utf8"))));
+  const perStation = prepareShakeTest(
+    { lat: 34.55, lon: 134.90, magnitude: 7.2, depth: 0 },
+    realStations,
+    { siteLookup, offshore: true, fault: { strikeDeg: 0, direction: "both", ruptureSpeedKmS: 2.8 } } as any,
+  );
+  const pipeline = new AnalysisPipeline();
+  pipeline.setStations(realStations, false);
+  const series: number[] = [];
+  for (let t = 0; t <= 30_000; t += 500) {
+    const out = pipeline.tick({
+      values: computeShakeTestValues(perStation, t),
+      now: T0 + t, sourceMode: "test", replayClock: false,
+      shakeDetectionEnabled: true, gridDetectionEnabled: false, epicenterEstimationEnabled: true,
+    });
+    const events = out?.shakeEvents ?? [];
+    const main = events.length ? events.reduce((a: any, b: any) => (b.pointCount > a.pointCount ? b : a)) : null;
+    const r: any = main ? out.estimates?.get(main.id) : null;
+    if (r && r.magnitude != null) series.push(r.magnitude);
+  }
+  console.log("浅いM7.2(パイプライン)の推移:", series.join(" "));
+  assert.ok(series.length >= 10, "推定が出ていること");
+  assert.ok(series[0] < 6.0, `初報が小さめに出る: M${series[0]}`);
+  assert.ok(Math.max(...series) < 8.0, `上限(8.0)に張り付かない: ${series.join(",")}`);
+  assert.ok(Math.abs(series[series.length - 1] - 7.2) <= 0.7, `最後の推定が真値に近い: M${series[series.length - 1]}`);
 });

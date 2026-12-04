@@ -860,11 +860,17 @@ function applyMagnitudeKnee(magnitudeCandidates: number[], sumSqByCandidate: num
 
 // 気象庁は、震源距離が700km以上離れた観測点を、マグニチュードの計算に使わない。
 const MAGNITUDE_FIT_MAX_HYPO_KM = 700;
-// 【Mを決める手がかりになる観測点】M8.0を超える候補Mは、その断層の半分(+余裕)より遠く、かつ実際に揺れが届いた
+// 【Mを決める手がかりになる観測点】大きい候補Mは、その断層の半分(+余裕)より遠く、かつ実際に揺れが届いた
 // 観測点が、これだけ無いと採用しない。断層の内側の観測点は、予測が飽和して、Mが決まらないため。
 // これがないと、巨大地震の初報(震源に近い観測点しか検知していない)で、いきなりM9台が出てしまう。
 // Mが大きい候補ほど、遠くの観測点まで揺れが届かないと採用されないので、Mは、揺れが広がるにつれて段階的に上がる
 // (実際の緊急地震速報も、巨大地震の初期のMは小さめに出て、揺れが広がるにつれて更新される)。
+// 【適用範囲の拡大】当初はM8.0を超える候補だけが対象だったが、2026-12-04、M5.5以上の候補すべてに広げた。
+// 検知点がごく少ない初報では、深さとMを分離できず、8.0以下の範囲でも当てはめが上限に走ることが実測で
+// 分かったため(淡路島付近・M7.2・深さ0kmのシミュレーションで、発生+6秒・検知点3点の時点で
+// M8.0・深さ110kmの推定が出た。点が増えると+15秒で真値7.2に収束する)。M5.5未満の候補は、断層の
+// 半分が数kmしかなく、ゲートを掛ける意味が薄い(小さい地震の初報を不必要に抑えない)ため対象外のまま。
+const MAGNITUDE_FAR_GATE_MIN_MAGNITUDE = 5.5;
 const MAGNITUDE_FAR_MIN_STATIONS = 8;
 const MAGNITUDE_FAR_MARGIN_KM = 10;
 // 揺れが届いたとみなす最低の震度(主要動のS波が検知されていない観測点でも、これ以上なら届いたとする)。
@@ -911,7 +917,7 @@ function fitMagnitudeWide(candidate, detections, magnitudeCandidates: number[]) 
   let bestSumSq = Infinity;
   const sumSqByCandidate: number[] = [];
   for (const m of magnitudeCandidates) {
-    if (m > MAGNITUDE_MAX + 1e-9) {
+    if (m >= MAGNITUDE_FAR_GATE_MIN_MAGNITUDE - 1e-9) {
       // 断層の半分より遠く、揺れが届いた観測点が足りない候補Mは、採用しない(誤差を無限大にする)。
       const halfFaultKm = 0.5 * Math.pow(10, 0.5 * (m - 0.171) - 1.85);
       let far = 0;
