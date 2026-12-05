@@ -280,7 +280,9 @@ export function buildEqdbQuakeCard(detail, listItem, stations, areasGeoJSON) {
 
   const resolvedPoints = intPoints.map(pt => {
     const scale = eqdbIntensityStringToScale(pt.int || "");
-    if (scale <= 0) return null;
+    // 震度が「不明」の観測点(eqdbは int:"不明" を返す)は捨てず、intensityKey "?" として
+    // 残す。地図では灰色の「?」アイコン、各地の震度一覧では「震度不明」グループとして
+    // 表示される(従来は scale<=0 で落としていて、地図上に無いことになっていた)。
     const pLat = parseFloat(pt.lat), pLon = parseFloat(pt.lon);
     // eqdbは観測点名(pt.name。例: "苫前町旭＊")しか返さず、都道府県名は
     // 含まれない(市区町村名から始まる)。そのため観測点マスタ(stations)と
@@ -294,7 +296,7 @@ export function buildEqdbQuakeCard(detail, listItem, stations, areasGeoJSON) {
       city,
       cityCode,
       addr,
-      intensityKey: maxScaleToIntensityKey(scale),
+      intensityKey: scale > 0 ? maxScaleToIntensityKey(scale) : "?",
       latitude: Number.isFinite(pLat) ? pLat : null,
       longitude: Number.isFinite(pLon) ? pLon : null,
       areaCode: findAreaCodeByStationName(stations, pt.name, pLat, pLon, areasGeoJSON),
@@ -311,7 +313,7 @@ export function buildEqdbQuakeCard(detail, listItem, stations, areasGeoJSON) {
     id: `eqdb_${listItem?.id || hyp.name}`,
     time: eqdbIdToTimeDisplay(listItem?.id) || (listItem?.ot || ""),
     place: hyp.name || listItem?.name || "震源地不明",
-    maxIntensity: maxScaleToIntensityKey(maxScale),
+    maxIntensity: maxScale > 0 ? maxScaleToIntensityKey(maxScale) : "?", // hyp.maxI が「不明」の場合(稀)は "0" ではなく "?" にする
     legacyIntensityScale,
     isForeign: false,
     isEqdb: true, // 一覧表示で日時を「YYYY/MM/DD」形式にするための目印
