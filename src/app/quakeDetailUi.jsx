@@ -627,7 +627,7 @@ export function StationPointsList({ points, displayMode: _unusedDisplayMode, ope
                   </span>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 13, fontWeight: 700, color: tokens.text }}>
-                      震度{style.label}
+                      {key === "?" ? "震度不明" : `震度${style.label}`}
                     </div>
                     {!groupOpen && (
                       <div style={{ fontSize: 13, color: `rgba(${tokens.ink},0.65)`, marginTop: 3, lineHeight: 1.6 }}>
