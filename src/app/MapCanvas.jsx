@@ -15,7 +15,7 @@ import { ShakeCameraFollower, SHAKE_RESUME_MS } from "./shakeCameraFollow";
 import { DEFAULT_CAMERA_SETTINGS } from "./settingsStorage";
 import { EMPTY_REALTIME_VALUES, QUAKE_COLOR_SCHEMES, QuakeColorSchemeContext, getLongPeriodStyleFromScheme, intensityValueToKey, replayJmaSubthresholdColor } from "./colorSchemes";
 import { ThemeContext } from "./theme";
-import { buildMapStyle, loadEpicenterNamesData, loadFaultsData, loadGeoData, loadMapLibre, loadPlateBoundariesData, loadTsunamiAreasData } from "./mapDataLoaders";
+import { addAreasSourceAndLayers, buildMapStyle, loadAreasGeoData, loadBaseGeoData, loadEpicenterNamesData, loadFaultsData, loadMapLibre, loadPlateBoundariesData, loadTsunamiAreasData } from "./mapDataLoaders";
 import { BOUNDARY_LINE_COLORS, EEW_FILL_LEGEND_ORDER, INTENSITY_LABEL, STATION_ICON_BASE_RADIUS, STATION_ICON_KEYS, getBoundaryHaloColor, registerAreaIcons, registerStationIcons } from "./stationIcons";
 import { EST_INTENSITY_MIN_INTENSITY_KEYS, QUAKE_INTENSITY_RANK, buildEpicenterCircleColorExpr, buildEpicenterCircleStrokeColorExpr, buildEstIntensityFillColorExpr, buildEstIntensityFillFeatures, buildEstIntensityGridFromImage, buildEstIntensityLineCoords, fetchEstimatedIntensityMatch, loadImageElement, meshCodeToBounds, offsetMeshCode } from "./estIntensity";
 import { EPICENTER_LABEL_CANVAS_SCALE, buildDetectedStationIdSet, buildEpicenterEstimateFeatures, buildTrueEpicenterFeatures, drawEpicenterLabelCanvas, updateEpicenterEstimateLabels } from "./shakeMapLayers";
@@ -296,7 +296,9 @@ export function MapCanvas({
   useEffect(() => {
     let cancelled = false;
 
-    Promise.all([loadMapLibre(), loadGeoData()])
+    // 地図の土台(国境・都道府県)だけを待って初期化する。細分区域(約8MB)は
+    // 震度塗りで初めて必要になった時点で遅延追加する(要件R1)。
+    Promise.all([loadMapLibre(), loadBaseGeoData()])
       .then(([maplibregl, geo]) => {
         if (cancelled || !containerRef.current) return;
         registerNowcastProtocol(maplibregl);
@@ -317,7 +319,7 @@ export function MapCanvas({
             // ナビゲーション操作はLiquid Glassの自前ボタンで行うため
             // 標準コントロールはあえて追加しない
 
-            // preserveDrawingBuffer: true
+            // preserveDrawingBuffer(要件R4で環境限定)
             // MapLibreのWebGL canvasはデフォルトだと描画直後にdrawing bufferを
             // 破棄してよいことになっている(次フレームでどうせ描き直すため)。
             // 通常表示ではこれで問題ないが、backdrop-filterはブラウザの
@@ -330,7 +332,12 @@ export function MapCanvas({
             // preserveDrawingBufferをtrueにすると毎フレームのbufferが
             // 保持されるため、コンポジタがいつ読みに来ても地図が残っている
             // 状態になる(引き換えに描画コストがわずかに上がる)。
-            preserveDrawingBuffer: true,
+            // 症状の発生条件がWindows Chromiumに限られるため、UAで判定して
+            // その環境でのみtrueにする。それ以外(iOS Safari等)ではfalse
+            // (=MapLibreのデフォルト)にして、バッファ保持コストを無くす。
+            // Windows側の挙動は従来と同一のため、切り分けに追加の実機確認は
+            // 不要(問題が起きていた環境の設定は変えていない)。
+            preserveDrawingBuffer: /Windows/i.test(navigator.userAgent) && /Chrome|Chromium|Edg/i.test(navigator.userAgent),
           });
         } catch (constructErr) {
           console.error("MapLibre Map construction failed:", constructErr);
@@ -1404,7 +1411,7 @@ export function MapCanvas({
           map.on("click", (e) => {
             if (!quakeLpPickActiveRef.current) return;
             const { lat, lng } = e.lngLat;
-            loadGeoData().then(({ areas: areasGeoJSON }) => {
+            loadAreasGeoData().then((areasGeoJSON) => {
               const hit = findAreaByPoint(areasGeoJSON, lat, lng);
               if (hit) onPickQuakeLpAreaRef.current?.(hit.name, hit.code);
             }).catch((err) => console.error("細分区域データの読み込みに失敗しました:", err));
@@ -1954,6 +1961,41 @@ export function MapCanvas({
     replayClockRef.current = { dataMs: null, wallMs: 0 };
   }
 
+  // 【要件R2】リアルタイム観測点のsetData削減用の状態。
+  // mapInteractingRef: パン・ズーム操作中はtrue(その間setDataを保留する)。
+  // pendingRealtimeFeaturesRef: 操作中に保留した最新のfeatures(操作終了時に適用)。
+  // lastRealtimeSigRef: 最後に適用したfeaturesの署名(同じ見た目なら再適用しない)。
+  const mapInteractingRef = useRef(false);
+  const pendingRealtimeFeaturesRef = useRef(null);
+  const lastRealtimeSigRef = useRef(null);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || status !== "ready") return;
+    // 地図が作り直されたら、保留・署名はリセットする(新しいソースは空のため)。
+    lastRealtimeSigRef.current = null;
+    pendingRealtimeFeaturesRef.current = null;
+    const onMoveStart = () => { mapInteractingRef.current = true; };
+    const onMoveEnd = () => {
+      mapInteractingRef.current = false;
+      const pending = pendingRealtimeFeaturesRef.current;
+      pendingRealtimeFeaturesRef.current = null;
+      if (pending && pending.sig !== lastRealtimeSigRef.current) {
+        const source = map.getSource("realtime-points");
+        if (source) {
+          lastRealtimeSigRef.current = pending.sig;
+          source.setData({ type: "FeatureCollection", features: pending.features });
+        }
+      }
+    };
+    map.on("movestart", onMoveStart);
+    map.on("moveend", onMoveEnd);
+    return () => {
+      map.off("movestart", onMoveStart);
+      map.off("moveend", onMoveEnd);
+      mapInteractingRef.current = false;
+    };
+  }, [status]);
+
   // リアルタイムタブのデータをGeoJSONに変換して地図へ反映する。
   // 呼び出し元(App)のuseRealtimeStreamが内部で最大2Hz(500ms間隔)に間引いて
   // いるので、ここでの再計算頻度もそれに揃う。表示中(showRealtimeMapLayers)で
@@ -2061,7 +2103,21 @@ export function MapCanvas({
       })
       .sort((a, b) => a.properties.intensity - b.properties.intensity);
 
-    if (showRealtimeMapLayers) source.setData({ type: "FeatureCollection", features });
+    if (showRealtimeMapLayers) {
+      // 【要件R2: 再描画の削減】setDataはワーカーでの再タイル化を伴うため、
+      // 見た目が前回と変わらない更新と、地図の操作中(パン・ズーム)の更新を避ける。
+      // - 署名(表示に効くプロパティだけの連結)が前回適用分と同じならsetDataしない。
+      //   平常時(しきい値未満でfeaturesが空のまま等)はこれで大半の更新が止まる。
+      // - 操作中は最新のfeaturesを保留し、操作終了時(moveend)に1回だけ適用する。
+      // 検知・推定のtickとスナップショット更新はこの分岐の外で常に行う(止めない)。
+      const sig = features.map(f => `${f.properties.id}:${f.properties.dotColor || ""}:${f.properties.intensityKey || ""}:${f.properties.isDetected ? 1 : 0}`).join(",");
+      if (mapInteractingRef.current) {
+        pendingRealtimeFeaturesRef.current = { features, sig };
+      } else if (sig !== lastRealtimeSigRef.current) {
+        lastRealtimeSigRef.current = sig;
+        source.setData({ type: "FeatureCollection", features });
+      }
+    }
 
     // 次回比較用のスナップショットを更新する(表示中/しきい値に関わらず、
     // データのある観測点すべてを対象に記録する)。
@@ -2367,15 +2423,60 @@ export function MapCanvas({
     areaFillRef.current = new AreaFillCoordinator((code, color) => {
       const map = mapRef.current;
       if (!map) return;
+      if (!map.getSource("areas")) {
+        // 細分区域レイヤーはまだ無い(要件R1で遅延追加に変更)。塗りが必要になった
+        // このタイミングで追加を開始する。追加が完了したら調停役のflush()で
+        // 保持中の塗りを全て反映し直すため、ここではsetFeatureStateしない。
+        if (color) ensureAreasAttachedRef.current?.();
+        return;
+      }
       map.setFeatureState({ source: "areas", id: code }, color ? { color, hasIntensity: 1 } : { color: null, hasIntensity: 0 });
     });
+  }
+  // 細分区域(areas)ソース/レイヤーの遅延追加(要件R1)。起動時には作らず、
+  // 初めて塗りが必要になった時に loadAreasGeoData() → addAreasSourceAndLayers()
+  // の順で追加する。挿入位置は、従来(初期スタイル内)の重なり順を保つため
+  // MapCanvas側の最下層レイヤー(est-intensity-fill-layer)の直下にする
+  // (天気レーダーは areas-intensity-fill の直下に挿入される設計のため、
+  //  この位置ならレーダーが既にあっても無くても相対順序が保たれる)。
+  const [areasReady, setAreasReady] = useState(false);
+  const areasAttachPromiseRef = useRef(null);
+  const ensureAreasAttachedRef = useRef(null);
+  if (!ensureAreasAttachedRef.current) {
+    ensureAreasAttachedRef.current = () => {
+      const map = mapRef.current;
+      if (!map) return Promise.resolve(false);
+      if (map.getSource("areas")) {
+        setAreasReady(true);
+        return Promise.resolve(true);
+      }
+      if (areasAttachPromiseRef.current) return areasAttachPromiseRef.current;
+      areasAttachPromiseRef.current = loadAreasGeoData()
+        .then(areas => {
+          const m = mapRef.current;
+          if (!m) return false;
+          addAreasSourceAndLayers(m, areas, "est-intensity-fill-layer");
+          // ソースを作り直したためfeature-stateは失われている。調停役の
+          // 「適用済み」記録を無効化してから、保持中の塗りを全て反映し直す。
+          areaFillRef.current?.invalidateApplied();
+          areaFillRef.current?.flush();
+          setAreasReady(true);
+          return true;
+        })
+        .catch(err => {
+          console.error("細分区域レイヤーの遅延追加に失敗しました:", err);
+          areasAttachPromiseRef.current = null; // 次に塗りが必要になった時に再試行できるようにする
+          return false;
+        });
+      return areasAttachPromiseRef.current;
+    };
   }
   useEffect(() => {
     const map = mapRef.current;
     if (!map || status !== "ready") return;
     let cancelled = false;
 
-    loadGeoData().then(({ areas: areasGeoJSON }) => {
+    loadAreasGeoData().then((areasGeoJSON) => {
       if (cancelled) return;
 
       // EEWが塗る区域の「区域→色」(重なる区域は先勝ち)。前回塗った分の消去は、調停役が行う。
@@ -2422,7 +2523,7 @@ export function MapCanvas({
       areaFillRef.current.setPickFill(new Map());
       return undefined;
     }
-    loadGeoData().then(({ areas: areasGeoJSON }) => {
+    loadAreasGeoData().then((areasGeoJSON) => {
       if (cancelled) return;
       const colors = new Map();
       for (const a of quakeLongPeriodPickAreas) {
@@ -2470,17 +2571,17 @@ export function MapCanvas({
   // 有効な間は、cityFillZoomの前後で「細分区域塗り→市区町村塗り」に重なりながら切り替える。
   // 観測点の無い市区町村は塗らない(細分区域の色も引き継がない)。
   const cityDataRef = useRef(null);       // { index, promise }
-  const cityPaintedRef = useRef(new Set()); // 前回塗ったポリゴンコード
+  const cityPaintedRef = useRef(new Map()); // 前回塗ったポリゴンコード→色(要件R6: 差分適用に使う)
   const [cityFillActive, setCityFillActive] = useState(false);
   useEffect(() => {
     const map = mapRef.current;
     if (!map || status !== "ready") return;
     let cancelled = false;
     const clearPainted = () => {
-      for (const code of cityPaintedRef.current) {
+      for (const code of cityPaintedRef.current.keys()) {
         map.setFeatureState({ source: "quake-cities", id: code }, { color: null, hasIntensity: 0 });
       }
-      cityPaintedRef.current = new Set();
+      cityPaintedRef.current = new Map();
     };
     const hasCityPoints = areaFillEnabled && quakeCityFillEligible
       && (stationPoints || []).some(p => !p.isArea && p.cityCode);
@@ -2501,12 +2602,22 @@ export function MapCanvas({
     cityDataRef.current.promise.then(index => {
       if (cancelled) return;
       const maxByCity = aggregateByCity(stationPoints, index);
-      clearPainted();
-      const next = new Set();
+      // 要件R6: 前回との差分だけを適用する(消えた市区町村だけ消し、
+      // 色が変わった市区町村だけ塗り直す)。
+      const prev = cityPaintedRef.current;
+      const next = new Map();
       maxByCity.forEach((intensityKey, code) => {
-        const color = (colorScheme.colors[intensityKey] || colorScheme.colors["0"]).bg;
-        map.setFeatureState({ source: "quake-cities", id: code }, { color, hasIntensity: 1 });
-        next.add(code);
+        next.set(code, (colorScheme.colors[intensityKey] || colorScheme.colors["0"]).bg);
+      });
+      for (const code of prev.keys()) {
+        if (!next.has(code)) {
+          map.setFeatureState({ source: "quake-cities", id: code }, { color: null, hasIntensity: 0 });
+        }
+      }
+      next.forEach((color, code) => {
+        if (prev.get(code) !== color) {
+          map.setFeatureState({ source: "quake-cities", id: code }, { color, hasIntensity: 1 });
+        }
       });
       cityPaintedRef.current = next;
       setCityFillActive(next.size > 0);
@@ -2539,7 +2650,7 @@ export function MapCanvas({
       map.setPaintProperty("quake-cities-fill", "fill-opacity", 0);
       map.setPaintProperty("quake-cities-line", "line-opacity", 0);
     }
-  }, [cityFillActive, cityFillZoom, status, areaFillInUseByOthers]);
+  }, [cityFillActive, cityFillZoom, status, areaFillInUseByOthers, areasReady]);
 
   // 断層(faults.geojson)の表示ON/OFF。トグルがONになった最初の1回だけ
   // 実データ(数MB)を取得してsetDataで流し込み、以降のON/OFF切り替えは

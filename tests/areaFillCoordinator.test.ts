@@ -73,10 +73,19 @@ test("色の更新(配色スキームの切り替え・続報)が反映され、
   assert.deepEqual(visible(), { "2": "#b2", "3": "#c" });
 });
 
-test("同じ内容で再度呼ばれても、塗り直す(地図のデータが差し替わってfeature-stateが失われた場合の自己修復)", () => {
+test("同じ内容で再度呼ばれても、変わっていない区域は塗り直さない(要件R6の差分適用)", () => {
   const { coordinator, calls } = fakeMap();
   coordinator.setQuakeFill(QUAKE);
   const before = calls.length;
+  coordinator.setQuakeFill(QUAKE);
+  assert.equal(calls.length, before, "差分が無いのでapplyColorは呼ばれない");
+});
+
+test("invalidateApplied()後は、同じ内容でも全区域を塗り直す(ソース再作成でfeature-stateが失われた場合の自己修復)", () => {
+  const { coordinator, calls } = fakeMap();
+  coordinator.setQuakeFill(QUAKE);
+  const before = calls.length;
+  coordinator.invalidateApplied();
   coordinator.setQuakeFill(QUAKE);
   assert.ok(calls.length >= before + QUAKE.size, "全区域をもう一度塗る");
 });

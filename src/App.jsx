@@ -61,6 +61,17 @@ import { AmedasLegend } from "./app/amedasUi";
 import { fetchWarningLevelMap_combined, loadWarningAreaNameIndex } from "./app/warnings";
 import { BottomDock } from "./app/BottomDock";
 
+// ブラウザのアイドル時間に処理を実行する(対応しない環境では少し遅らせて実行)。
+// 起動直後のクリティカルパス(地図の初期化など)と競合させたくない先読みに使う。
+// 戻り値はキャンセル関数。
+function scheduleWhenIdle(fn, timeoutMs = 3000) {
+  if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback(fn, { timeout: timeoutMs });
+    return () => window.cancelIdleCallback(id);
+  }
+  const id = setTimeout(fn, 1500);
+  return () => clearTimeout(id);
+}
 
 /* ─────────────────────────────────────────────────────
    APP ROOT
@@ -2248,10 +2259,14 @@ export default function App() {
     : baseQuakes;
   useEffect(() => {
     let cancelled = false;
-    loadGeoData()
-      .then(({ areas }) => { if (!cancelled) setAreasGeoJSON(areas); })
-      .catch(err => console.error("細分区域データの取得に失敗:", err));
-    return () => { cancelled = true; };
+    // 細分区域(約8MB)の先読みは起動のクリティカルパスから外し、アイドル時間に行う
+    // (要件R1)。観測点の区域解決はこのデータが届いてから自動でやり直される。
+    const cancel = scheduleWhenIdle(() => {
+      loadGeoData()
+        .then(({ areas }) => { if (!cancelled) setAreasGeoJSON(areas); })
+        .catch(err => console.error("細分区域データの取得に失敗:", err));
+    });
+    return () => { cancelled = true; cancel(); };
   }, []);
 
   // 気象庁 震度データベース(eqdb)検索で開いた地震。直近一覧(quakes)には混ぜず、
@@ -2307,15 +2322,20 @@ export default function App() {
     [layers, estIntensityEnabled]
   );
 
-  // 地域データ(細分区域・都道府県)は、テスト波形の海域判定と連動シミュレーションで使うため、起動時に一度だけ読み込む。
+  // 地域データ(細分区域・都道府県)は、テスト波形の海域判定と連動シミュレーションで使う。
+  // 起動直後ではなくアイドル時間に先読みする(要件R1)。使う側はデータが無い間も
+  // 動作できる作り(海域判定は都道府県データが無ければ陸扱い等)になっている。
   useEffect(() => {
-    const geo = simGeoRef.current;
-    if (geo.areas || geo.loading) return;
-    geo.loading = true;
-    loadGeoData()
-      .then(g => { geo.areas = g.areas; geo.prefectures = g.prefectures; })
-      .catch(err => { geo.loading = false; console.warn("地域データの先読みに失敗しました(使う時に再度読み込みます):", err); });
-    loadEpicenterNamesData().then(g => { geo.epicenters = g; }).catch(() => {});
+    const cancel = scheduleWhenIdle(() => {
+      const geo = simGeoRef.current;
+      if (geo.areas || geo.loading) return;
+      geo.loading = true;
+      loadGeoData()
+        .then(g => { geo.areas = g.areas; geo.prefectures = g.prefectures; })
+        .catch(err => { geo.loading = false; console.warn("地域データの先読みに失敗しました(使う時に再度読み込みます):", err); });
+      loadEpicenterNamesData().then(g => { geo.epicenters = g; }).catch(() => {});
+    });
+    return cancel;
   }, []);
 
   // 観測点マスタは全地震で共通なので、起動時に一度だけ取得する

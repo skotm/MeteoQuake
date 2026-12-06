@@ -115,14 +115,36 @@ export async function cachedFetchJSON(url) {
   }
 }
 
+// 起動時に必要な土台データ(国境・都道府県)だけを読み込む。
+// 細分区域.json(約8MB)は起動には不要(地震の震度塗り・EEW予想震度の塗りで初めて
+// 必要になる)ため、loadAreasGeoData()に分離して遅延読み込みする(要件R1)。
+// 起動時に8MBのJSON.parseとMapLibreワーカーでのタイル化まで走ると、地図が
+// 操作可能になるまでの時間が大きく延びてしまうため。
+let baseGeoDataPromise = null;
+export function loadBaseGeoData() {
+  if (baseGeoDataPromise) return baseGeoDataPromise;
+  baseGeoDataPromise = Promise.all([
+    cachedFetchJSON(`${import.meta.env.BASE_URL}map/world.json`),
+    cachedFetchJSON(`${import.meta.env.BASE_URL}map/prefectures.json`),
+  ]).then(([world, prefectures]) => ({ world, prefectures }));
+  return baseGeoDataPromise;
+}
+
+// 細分区域データ(細分区域.json)だけを読み込む。初回に必要になった時点で呼ばれる。
+let areasGeoDataPromise = null;
+export function loadAreasGeoData() {
+  if (areasGeoDataPromise) return areasGeoDataPromise;
+  areasGeoDataPromise = cachedFetchJSON(`${import.meta.env.BASE_URL}map/細分区域.json`);
+  return areasGeoDataPromise;
+}
+
+// 土台+細分区域の全データを返す(従来の契約)。データだけが欲しい呼び出し側
+// (観測点の区域解決など)はこちらを使い続けてよい。
 let geoDataPromise = null;
 export function loadGeoData() {
   if (geoDataPromise) return geoDataPromise;
-  geoDataPromise = Promise.all([
-    cachedFetchJSON(`${import.meta.env.BASE_URL}map/world.json`),
-    cachedFetchJSON(`${import.meta.env.BASE_URL}map/prefectures.json`),
-    cachedFetchJSON(`${import.meta.env.BASE_URL}map/細分区域.json`),
-  ]).then(([world, prefectures, areas]) => ({ world, prefectures, areas }));
+  geoDataPromise = Promise.all([loadBaseGeoData(), loadAreasGeoData()])
+    .then(([base, areas]) => ({ ...base, areas }));
   return geoDataPromise;
 }
 
@@ -180,19 +202,27 @@ export function loadTsunamiAreasData() {
    そのままGeoJSONソースとしてMapLibreに渡し、ダークテーマで塗り分ける。
    外部タイルサーバー・外部スタイルには一切依存しない。
 
-   areas(細分区域.json)は、気象庁の細分区域ごとの震度分布を塗るためのソース。
-   実際の色は震度分布モードがONの間だけ、feature-state(setFeatureState)で
-   区域ごとに動的に設定する。ここでは初期値(無色・透明)のレイヤーだけ用意しておく。
+   細分区域(areas)は起動時のスタイルには含めない(要件R1)。震度分布・EEW予想
+   震度の塗りが初めて必要になった時点で、addAreasSourceAndLayers()で
+   ソース/レイヤーを後付けする。実際の色は、塗りが有効な間だけ
+   feature-state(setFeatureState)で区域ごとに動的に設定され、レイヤー自体の
+   paintは初期値(無色・透明)のままである点は従来どおり。
+
+   【レイヤー追加の原則(要件R5)】初期スタイルに含めるのは、起動直後から常時
+   表示する土台(国境・都道府県)だけにする。常時表示でないレイヤーは、実データ
+   (数MB級のGeoJSON)を起動時に読み込まず、初めて必要になった時点で
+   「データ読み込み → addSource/addLayer」で後付けすること。
+   既存の実例: 細分区域(本ファイルのaddAreasSourceAndLayers)、断層・プレート
+   境界・津波予報区(トグル/詳細表示のタイミングで読み込み)、市区町村塗り・
+   天気レーダー(MapCanvas側で必要時に追加)。空のGeoJSONソースだけを
+   初期化時に登録しておくのは、データが無ければ実質コストが無いため許容する。
    ───────────────────────────────────────────────────── */
-export function buildMapStyle({ world, prefectures, areas }, mapColors = THEME_TOKENS.dark) {
+export function buildMapStyle({ world, prefectures }, mapColors = THEME_TOKENS.dark) {
   return {
     version: 8,
     sources: {
       world: { type: "geojson", data: world },
       prefectures: { type: "geojson", data: prefectures },
-      // idをproperties.code(気象庁の細分区域コード)に昇格しておくことで、
-      // setFeatureState({ source: "areas", id: code }, ...) で個別に塗り分けできる。
-      areas: { type: "geojson", data: areas, promoteId: "code" },
     },
     layers: [
       { id: "bg", type: "background", paint: { "background-color": mapColors.mapBg } },
@@ -212,23 +242,34 @@ export function buildMapStyle({ world, prefectures, areas }, mapColors = THEME_T
         id: "prefectures-line", type: "line", source: "prefectures",
         paint: { "line-color": mapColors.mapPrefLine, "line-width": 0.6 },
       },
-      {
-        // 震度分布(細分区域ごとの塗り分け)。feature-stateが無い区域は透明のまま。
-        id: "areas-intensity-fill", type: "fill", source: "areas",
-        paint: {
-          "fill-color": ["coalesce", ["feature-state", "color"], "rgba(0,0,0,0)"],
-          "fill-opacity": 0.75,
-        },
-      },
-      {
-        id: "areas-intensity-line", type: "line", source: "areas",
-        paint: {
-          "line-color": "rgba(0,0,0,0.35)",
-          "line-width": ["coalesce", ["feature-state", "hasIntensity"], 0],
-        },
-      },
     ],
   };
+}
+
+// 細分区域のソース/レイヤーを、既に生成済みの地図へ後付けする(要件R1)。
+// idをproperties.code(気象庁の細分区域コード)に昇格しておくことで、
+// setFeatureState({ source: "areas", id: code }, ...) で個別に塗り分けできる。
+// beforeIdには、従来(初期スタイルに含まれていた頃)の重なり順を保つための
+// 挿入位置を指定する。既に追加済みなら何もしない。
+export function addAreasSourceAndLayers(map, areas, beforeId) {
+  if (map.getSource("areas")) return false;
+  map.addSource("areas", { type: "geojson", data: areas, promoteId: "code" });
+  map.addLayer({
+    // 震度分布(細分区域ごとの塗り分け)。feature-stateが無い区域は透明のまま。
+    id: "areas-intensity-fill", type: "fill", source: "areas",
+    paint: {
+      "fill-color": ["coalesce", ["feature-state", "color"], "rgba(0,0,0,0)"],
+      "fill-opacity": 0.75,
+    },
+  }, beforeId);
+  map.addLayer({
+    id: "areas-intensity-line", type: "line", source: "areas",
+    paint: {
+      "line-color": "rgba(0,0,0,0.35)",
+      "line-width": ["coalesce", ["feature-state", "hasIntensity"], 0],
+    },
+  }, beforeId);
+  return true;
 }
 
 /* ───────────────────────────────────────
