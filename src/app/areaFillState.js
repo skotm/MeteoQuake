@@ -12,8 +12,13 @@
  *
  * 【方針】所有者ごとの「区域コード→色」を保持し、どちらかが更新されるたびに、2つを合成した結果
  * (重なる区域はEEWが優先。従来の、EEWが後から塗って勝つ挙動と同じ)を、まとめて反映する。
- * 無くなった区域だけを消すので、一方の更新が、もう一方の色を消すことは無い。同じ内容で呼ばれても全区域を
- * 塗り直す(地図のデータが差し替わってfeature-stateが失われた場合も、effectの再実行で自己修復するため)。
+ * 無くなった区域だけを消すので、一方の更新が、もう一方の色を消すことは無い。
+ *
+ * 【差分適用(要件R6)】反映は「前回適用した内容(applied)」との差分だけ行う。同じ色の区域を
+ * 毎回setFeatureStateし直すのは無駄なため。ただし、地図のソースが作り直されて
+ * feature-stateが失われた場合は、appliedと実態がずれてしまう。そのタイミング
+ * (細分区域ソースの遅延追加時など)では、呼び出し側が invalidateApplied() を呼んで
+ * appliedを空にしてから flush() することで、全区域を塗り直して自己修復する。
  */
 export class AreaFillCoordinator {
   /** @param {(code: string, color: string | null) => void} applyColor colorがnullなら、その区域の塗りを消す */
@@ -43,6 +48,12 @@ export class AreaFillCoordinator {
     this.flush();
   }
 
+  /** 地図のソースが作り直されてfeature-stateが失われた時に呼ぶ。
+   *  「適用済み」の記録を空にし、次回のflush()で全区域を塗り直させる。 */
+  invalidateApplied() {
+    this.applied = new Map();
+  }
+
   flush() {
     const next = new Map(this.quake);
     for (const [code, color] of this.eew) next.set(code, color); // 重なる区域はEEWが優先
@@ -50,7 +61,9 @@ export class AreaFillCoordinator {
     for (const code of this.applied.keys()) {
       if (!next.has(code)) this.applyColor(code, null);
     }
-    for (const [code, color] of next) this.applyColor(code, color);
+    for (const [code, color] of next) {
+      if (this.applied.get(code) !== color) this.applyColor(code, color); // 変わった区域だけ適用する
+    }
     this.applied = next;
   }
 }

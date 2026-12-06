@@ -5,9 +5,15 @@
 隣り合う区域の共有頂点は同じ値に丸まるので、境界のずれ(隙間)は生じない。
 再実行しても結果は変わらない(冪等)。元データから作り直す場合は、元ファイルを置き直してから実行する。
 
+prefectures.json には追加で頂点簡略化(Douglas-Peucker、許容誤差0.001度=約111m)を
+適用する。地図の最大ズーム(9)でも1ピクセル未満(約0.45px)のずれに収まり、
+見た目では判別できない。頂点数は約45%、ファイルサイズは約2.2MB→約1.0MBになる。
+world.json は実測でほとんど減らなかった(頂点の98%が許容誤差以上の意味を持つ)
+ため対象外。簡略化も冪等(簡略化済みの頂点列に再適用しても結果は同じ)。
+
 使い方: python3 scripts/optimize-geo.py
 """
-import json, os, sys
+import json, math, os, sys
 
 MAP_DIR = os.path.join(os.path.dirname(__file__), "..", "public", "map")
 # ファイル名: (小数桁, 削除するproperties)
@@ -64,6 +70,52 @@ def process_geometry(g, n):
     g["coordinates"] = coords
     return g
 
+# ファイル名: 簡略化の許容誤差(度)。指定したファイルのポリゴン頂点だけを間引く。
+SIMPLIFY_TOLERANCE = {
+    "prefectures.json": 0.001,
+}
+
+def simplify_ring(ring, tol):
+    """Douglas-Peucker法でリング(閉じた頂点列)の頂点を間引く。
+    最小構成(4点)を割る場合は元のリングをそのまま返す(小さい島を消さないため)。"""
+    if len(ring) <= 4:
+        return ring
+    keep = {0, len(ring) - 1}
+    stack = [(0, len(ring) - 1)]
+    while stack:
+        a, b = stack.pop()
+        ax, ay = ring[a][0], ring[a][1]
+        bx, by = ring[b][0], ring[b][1]
+        dx, dy = bx - ax, by - ay
+        seg_len2 = dx * dx + dy * dy
+        max_d, max_i = -1.0, -1
+        for i in range(a + 1, b):
+            px, py = ring[i][0], ring[i][1]
+            if seg_len2 == 0:
+                d = math.hypot(px - ax, py - ay)
+            else:
+                t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg_len2))
+                d = math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+            if d > max_d:
+                max_d, max_i = d, i
+        if max_i >= 0 and max_d > tol:
+            keep.add(max_i)
+            stack.append((a, max_i))
+            stack.append((max_i, b))
+    out = [ring[i] for i in sorted(keep)]
+    return out if len(out) >= 4 else ring
+
+def simplify_geometry(g, tol):
+    if g is None: return g
+    t = g["type"]
+    if t == "GeometryCollection":
+        g["geometries"] = [simplify_geometry(x, tol) for x in g["geometries"]]
+    elif t == "Polygon":
+        g["coordinates"] = [simplify_ring(r, tol) for r in g["coordinates"]]
+    elif t == "MultiPolygon":
+        g["coordinates"] = [[simplify_ring(r, tol) for r in poly] for poly in g["coordinates"]]
+    return g
+
 def process(d, n, drop):
     t = d.get("type")
     if t == "FeatureCollection":
@@ -84,6 +136,13 @@ for name, (n, drop) in TARGETS.items():
     before = os.path.getsize(path)
     d = json.load(open(path, encoding="utf8"))
     d = process(d, n, drop)
+    tol = SIMPLIFY_TOLERANCE.get(name)
+    if tol:
+        if d.get("type") == "FeatureCollection":
+            for f in d["features"]:
+                f["geometry"] = simplify_geometry(f.get("geometry"), tol)
+        else:
+            d = simplify_geometry(d, tol)
     s = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
     open(path, "w", encoding="utf8").write(s)
     print(f"{name}: {before/1e6:.2f}MB -> {len(s.encode())/1e6:.2f}MB")
