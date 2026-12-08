@@ -17,6 +17,46 @@
   </head>
   <body>
     <div id="root"></div>
+    <pre id="boot-diag" style="display:none;white-space:pre-wrap;word-break:break-all;margin:16px;padding:12px;border:1px solid #c00;color:#c00;font:12px/1.5 monospace;max-height:90vh;overflow:auto"></pre>
+    <script>
+      // 起動診断 (主に Windows 版の白画面切り分け用):
+      //  - JS エラー / 未処理の Promise 拒否を画面に表示する
+      //  - 8秒経っても #root が空なら、モジュール読み込み失敗として表示する
+      //  - Tauri 環境では、旧ビルドが残した Service Worker / Cache を掃除する
+      //    (Web 版の PWA キャッシュがアプリ側に残っていると白画面の原因になるため)
+      (function () {
+        var diag = document.getElementById('boot-diag');
+        var lines = [];
+        function show(msg) {
+          lines.push(msg);
+          if (diag) { diag.style.display = 'block'; diag.textContent = lines.join('\n'); }
+        }
+        window.addEventListener('error', function (e) {
+          show('[error] ' + (e.message || e.type) + (e.filename ? ' @ ' + e.filename + ':' + e.lineno : ''));
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          show('[unhandledrejection] ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason));
+        });
+        setTimeout(function () {
+          var root = document.getElementById('root');
+          if (root && root.childElementCount === 0) {
+            show('[boot] 8秒経過しても画面が描画されていません。URL: ' + location.href);
+          }
+        }, 8000);
+        if (window.__TAURI_INTERNALS__) {
+          if (navigator.serviceWorker) {
+            navigator.serviceWorker.getRegistrations().then(function (rs) {
+              rs.forEach(function (r) { r.unregister(); });
+            }).catch(function () {});
+          }
+          if (window.caches) {
+            caches.keys().then(function (ks) {
+              ks.forEach(function (k) { caches.delete(k); });
+            }).catch(function () {});
+          }
+        }
+      })();
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

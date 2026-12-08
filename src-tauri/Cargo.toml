@@ -18,7 +18,8 @@ members = [".", "core"]
 resolver = "2"
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# devtools: 白画面の切り分けのため当面有効化 (公開前に外すか要判断)
+tauri = { version = "2", features = ["devtools"] }
 mq-core = { path = "core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
