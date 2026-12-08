@@ -2,11 +2,19 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// Tauri ビルド (desktop:dev / desktop:build) では Tauri CLI が
+// TAURI_ENV_PLATFORM を設定して before*Command を実行する。その場合は
+// GitHub Pages 用の base '/MeteoQuake/' だとアセットが 404 になり
+// 画面が真っ白になるため、相対 base に切り替える。あわせて PWA
+// (Service Worker / manifest) もデスクトップ版では無効化する
+// (更新は Tauri Updater が担い、SW のキャッシュと競合させない)。
+const isTauriBuild = process.env.TAURI_ENV_PLATFORM !== undefined
+
 export default defineConfig({
-  base: '/MeteoQuake/',
+  base: isTauriBuild ? './' : '/MeteoQuake/',
   plugins: [
     react(),
-    VitePWA({
+    ...(isTauriBuild ? [] : [VitePWA({
       registerType: 'autoUpdate',
       // licenses/*.txt: 設定画面で表示するフォントのライセンス全文(オフラインでも読めるように事前キャッシュする)
       includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'licenses/*.txt'],
@@ -48,6 +56,6 @@ export default defineConfig({
         ],
         navigateFallbackDenylist: [/^\/api/],
       },
-    }),
+    })]),
   ],
 })
