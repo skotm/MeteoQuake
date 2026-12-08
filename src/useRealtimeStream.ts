@@ -196,8 +196,10 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
       connectingOrConnectedRef.current = true;
       tauriSubscriptionWanted = true;
       setState((prev) => ({ ...prev, status: "connecting", lastError: null }));
+      void invoke("diag_log", { message: "useRealtimeStream: invoking realtime_start" }).catch(() => {});
       try {
         const data = await invoke<RealtimeBootstrapData>("realtime_start");
+        void invoke("diag_log", { message: `realtime_start ok: stations=${(data.stations ?? []).length} values=${(data.values ?? []).length}` }).catch(() => {});
         if (stoppedRef.current || !tauriSubscriptionWanted) {
           // 開始処理の最中に終了/切断された。Rust 側の収集だけが残らないよう
           // 明示的に止めておく。
@@ -220,6 +222,7 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
         reconnectAttemptRef.current = 0;
         setState((prev) => ({ ...prev, status: "open", lastError: null }));
       } catch (err) {
+        void invoke("diag_log", { message: `realtime_start error: ${String(err)}` }).catch(() => {});
         // 終了済み、または猶予期間明けの切断済みなら、エラー表示も再試行もしない
         if (stoppedRef.current || !tauriSubscriptionWanted) return;
         connectingOrConnectedRef.current = false;
@@ -230,7 +233,12 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
 
     async function subscribeTauriFrames() {
       if (unlistenFrame) return;
+      let diagFirstFrame = true;
       const unlisten = await listen<number[]>("realtime-frame", (event) => {
+        if (diagFirstFrame) {
+          diagFirstFrame = false;
+          void invoke("diag_log", { message: "first realtime-frame received by front" }).catch(() => {});
+        }
         // ペイロードはバイナリフレームのバイト列(number[])。WS の ArrayBuffer と
         // 同一形式なので、そのまま decodeIntensityDelta に渡す。
         try {

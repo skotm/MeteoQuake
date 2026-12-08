@@ -7,14 +7,37 @@
 //! - `GET /v1/bootstrap` → コマンド `realtime_start` (bootstrap JSON を返す)
 //! - `WS /v1/stream` の差分バイナリ → イベント `realtime-frame`
 //!   (ペイロードは protocol 形式のバイナリそのもの)
+//!
+//! 起動診断: `%LOCALAPPDATA%\jp.skotm.meteoquake\diag.log` に
+//! 起動マイルストーンと panic を追記する (白画面・突然終了の切り分け用。
+//! 安定したら削除する)。
 
-use std::sync::Mutex;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use mq_core::CollectorEngine;
 use tauri::{Emitter, Manager};
 
 struct RealtimeState {
     engine: Mutex<Option<CollectorEngine>>,
+}
+
+static LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+fn diag_write(msg: &str) {
+    let Some(path) = LOG_PATH.get() else { return };
+    let ts = mq_core::timeutil::iso_from_unix_ms(mq_core::timeutil::now_unix_ms());
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "[{ts}] {msg}");
+    }
+}
+
+/// フロント側のマイルストーンを同じログへ書き込むためのコマンド。
+#[tauri::command]
+fn diag_log(message: String) {
+    diag_write(&format!("[front] {message}"));
 }
 
 /// 収集を開始し、bootstrap スナップショット (TS `handleBootstrap` と
@@ -25,22 +48,35 @@ fn realtime_start(
     app: tauri::AppHandle,
     state: tauri::State<'_, RealtimeState>,
 ) -> Result<serde_json::Value, String> {
+    diag_write("[rust] realtime_start called");
     let mut guard = state.engine.lock().unwrap();
     if let Some(engine) = guard.as_mut() {
+        diag_write("[rust] realtime_start: already running, returning snapshot");
         return Ok(engine.bootstrap_json());
     }
 
-    let mut engine = CollectorEngine::new()?;
+    let mut engine = CollectorEngine::new().map_err(|e| {
+        diag_write(&format!("[rust] CollectorEngine::new failed: {e}"));
+        e
+    })?;
+    diag_write("[rust] engine created");
     if let Some(mut rx) = engine.start() {
+        diag_write("[rust] engine started");
+        let first = AtomicBool::new(true);
         // 差分フレームをフロントへ中継するタスク
         tauri::async_runtime::spawn(async move {
             while let Some(frame) = rx.recv().await {
+                if first.swap(false, Ordering::Relaxed) {
+                    diag_write("[rust] first frame relayed to front");
+                }
                 // ペイロードはバイナリ (Vec<u8>) のまま送る
                 let _ = app.emit("realtime-frame", frame);
             }
+            diag_write("[rust] frame relay task ended");
         });
     }
     let json = engine.bootstrap_json();
+    diag_write("[rust] bootstrap json built");
     *guard = Some(engine);
     Ok(json)
 }
@@ -48,6 +84,7 @@ fn realtime_start(
 /// 収集を停止する。
 #[tauri::command]
 fn realtime_stop(state: tauri::State<'_, RealtimeState>) -> Result<(), String> {
+    diag_write("[rust] realtime_stop called");
     let mut guard = state.engine.lock().unwrap();
     if let Some(mut engine) = guard.take() {
         engine.stop();
@@ -57,12 +94,24 @@ fn realtime_stop(state: tauri::State<'_, RealtimeState>) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 診断ログの置き場所を先に確定し、panic をログへ残す
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let dir = PathBuf::from(local).join("jp.skotm.meteoquake");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = LOG_PATH.set(dir.join("diag.log"));
+    }
+    std::panic::set_hook(Box::new(|info| {
+        diag_write(&format!("[panic] {info}"));
+    }));
+    diag_write("=== app start ===");
+
     tauri::Builder::default()
         .setup(|app| {
             app.manage(RealtimeState { engine: Mutex::new(None) });
+            diag_write("[rust] setup done");
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![realtime_start, realtime_stop])
+        .invoke_handler(tauri::generate_handler![realtime_start, realtime_stop, diag_log])
         .run(tauri::generate_context!())
         .expect("error while running MeteoQuake");
 }
