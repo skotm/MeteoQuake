@@ -12,16 +12,21 @@
     "preview": "vite preview",
     "licenses": "node scripts/check-licenses.mjs",
     "licenses:strict": "node scripts/check-licenses.mjs --strict",
-    "prebuild": "node scripts/check-licenses.mjs"
+    "prebuild": "node scripts/check-licenses.mjs",
+    "tauri": "tauri",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.0.0",
     "@fontsource-variable/noto-sans-jp": "^5.0.0",
+    "@tauri-apps/api": "^2.13.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@tauri-apps/cli": "^2.13.0",
     "@types/node": "^24.13.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
