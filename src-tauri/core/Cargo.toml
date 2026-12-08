@@ -1,0 +1,17 @@
+[package]
+name = "mq-core"
+version = "0.1.0"
+edition = "2021"
+description = "MeteoQuake リアルタイム収集コア (Collector の Rust 移植、Tauri 非依存)"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
+gif = "0.13"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+base64 = "0.22"

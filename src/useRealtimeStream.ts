@@ -11,8 +11,19 @@
  *     せずそのまま同じ接続を使い続ける(タブの行き来のたびに毎回
  *     bootstrap+WS再接続が走っていた問題への対応)。猶予期間を過ぎても
  *     非アクティブなままなら、そこで初めて実際に切断する。
+ *
+ * Tauri(Windowsアプリ)環境では Collector を経由しない:
+ *  - bootstrap の代わりに invoke('realtime_start') で Rust 側の収集を開始し、
+ *    初期スナップショット(bootstrap と同形のJSON)を受け取る
+ *  - 差分は listen('realtime-frame') で受け取る。ペイロードは WS と同一形式の
+ *    バイナリフレームのバイト列(number[])で、同じ decodeIntensityDelta で処理する
+ *  - 切断時は unlisten + invoke('realtime_stop')
+ *  状態(status)や猶予期間・再試行の意味は Web 経路と揃えてある。
+ *  token は Tauri 経路では使わない。
  */
 import { useEffect, useRef, useState, useCallback } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { decodeIntensityDelta, type IntensityEntry } from "./realtimeProtocolClient";
 
 export interface RealtimeStation {
@@ -34,6 +45,15 @@ export interface RealtimeStreamState {
   // bootstrap直後・まだ差分を1件も受け取っていない間はnull。
   dataTime: Date | null;
   lastError: string | null;
+}
+
+// bootstrap(HTTP)と realtime_start(Tauriコマンド)が返す共通の形。
+// Tauri 側の戻り値は Collector の GET /v1/bootstrap と同形という契約。
+interface RealtimeBootstrapData {
+  stations?: RealtimeStation[];
+  values: Array<{ id: number; intensity: number }>;
+  serverTime?: string | null;
+  credits?: unknown;
 }
 
 const UPDATE_THROTTLE_MS = 500;
@@ -101,8 +121,19 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
 
     const httpBase = baseUrl.replace(/\/$/, "");
     const wsBase = httpBase.replace(/^http/, "ws");
+    // Tauri 環境では Collector を使わず Rust 側コマンド/イベントで代替する。
+    // Web 環境では isTauri() が false になり、従来経路のみが動く。
+    const tauri = isTauri();
+
+    // Tauri 経路の購読状態(この effect のクロージャ内でのみ使う)
+    let unlistenFrame: UnlistenFn | null = null;
+    let tauriSubscriptionWanted = false;
 
     function teardownConnection() {
+      if (tauri) {
+        teardownTauri();
+        return;
+      }
       wsRef.current?.close();
       wsRef.current = null;
       connectingOrConnectedRef.current = false;
@@ -157,6 +188,90 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
       }
     }
 
+    // ── Tauri 経路 ─────────────────────────────────────────────
+    // bootstrap の代わりに realtime_start で初期スナップショットを取得し、
+    // 以降は realtime-frame イベントで差分フレームを受け取る。
+    async function startTauri() {
+      if (stoppedRef.current) return;
+      connectingOrConnectedRef.current = true;
+      tauriSubscriptionWanted = true;
+      setState((prev) => ({ ...prev, status: "connecting", lastError: null }));
+      try {
+        const data = await invoke<RealtimeBootstrapData>("realtime_start");
+        if (stoppedRef.current || !tauriSubscriptionWanted) {
+          // 開始処理の最中に終了/切断された。Rust 側の収集だけが残らないよう
+          // 明示的に止めておく。
+          void invoke("realtime_stop").catch(() => {});
+          return;
+        }
+
+        valuesRef.current = new Map((data.values ?? []).map((v) => [v.id, v.intensity]));
+
+        setState((prev) => ({
+          ...prev,
+          stations: data.stations ?? [],
+          values: new Map(valuesRef.current),
+          serverTime: data.serverTime ?? null,
+        }));
+
+        await subscribeTauriFrames();
+        if (stoppedRef.current || !tauriSubscriptionWanted) return;
+
+        reconnectAttemptRef.current = 0;
+        setState((prev) => ({ ...prev, status: "open", lastError: null }));
+      } catch (err) {
+        // 終了済み、または猶予期間明けの切断済みなら、エラー表示も再試行もしない
+        if (stoppedRef.current || !tauriSubscriptionWanted) return;
+        connectingOrConnectedRef.current = false;
+        setState((prev) => ({ ...prev, status: "error", lastError: String(err) }));
+        scheduleReconnect();
+      }
+    }
+
+    async function subscribeTauriFrames() {
+      if (unlistenFrame) return;
+      const unlisten = await listen<number[]>("realtime-frame", (event) => {
+        // ペイロードはバイナリフレームのバイト列(number[])。WS の ArrayBuffer と
+        // 同一形式なので、そのまま decodeIntensityDelta に渡す。
+        try {
+          const bytes = Uint8Array.from(event.payload ?? []);
+          if (bytes.byteLength === 0) return;
+          const msg = decodeIntensityDelta(bytes.buffer as ArrayBuffer);
+          applyEntries(msg.entries);
+          latestDataTimeRef.current = msg.dataTime;
+          dirtyRef.current = true;
+        } catch (err) {
+          // WS 経路と同様、1フレームのデコード失敗では全体を落とさない
+          console.error("[realtime] decode error", err);
+        }
+      });
+      if (stoppedRef.current || !tauriSubscriptionWanted) {
+        // listen の解決前に切断されていた場合は、購読を即座に破棄する
+        unlisten();
+        return;
+      }
+      unlistenFrame = unlisten;
+    }
+
+    function teardownTauri() {
+      tauriSubscriptionWanted = false;
+      if (unlistenFrame) {
+        unlistenFrame();
+        unlistenFrame = null;
+      }
+      connectingOrConnectedRef.current = false;
+      void invoke("realtime_stop").catch(() => {});
+    }
+
+    // 経路によらない接続開始口。connectFn と再接続タイマーはこちらを使う。
+    function startConnection() {
+      if (tauri) {
+        void startTauri();
+      } else {
+        void bootstrap();
+      }
+    }
+
     function connectWs() {
       if (stoppedRef.current) return;
       const streamUrl = new URL(`${wsBase}/v1/stream`);
@@ -204,14 +319,15 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
       const delay = Math.min(RECONNECT_BASE_MS * 2 ** attempt, RECONNECT_MAX_MS);
       reconnectTimerRef.current = setTimeout(() => {
         // bootstrapからやり直す(長時間切断していた場合、差分だけでは
-        // 状態を正しく復元できないため)
-        bootstrap();
+        // 状態を正しく復元できないため)。Tauri経路では realtime_start の
+        // やり直しに相当する。
+        startConnection();
       }, delay);
     }
 
     connectFnRef.current = () => {
       if (stoppedRef.current || connectingOrConnectedRef.current) return;
-      bootstrap();
+      startConnection();
     };
     teardownFnRef.current = teardownConnection;
 
