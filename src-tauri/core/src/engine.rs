@@ -83,6 +83,9 @@ struct Shared {
     last_snet_run_at: Option<i64>,
     #[allow(dead_code)]
     last_snet_data_time: Option<i64>,
+    /// 診断ログの重複抑制用 (最後に出した収集結果サマリ)。
+    last_kmoni_log: String,
+    last_snet_log: String,
 }
 
 /// DO の `runKmoniTick` 相当 (純粋な状態遷移として切り出し)。
@@ -143,6 +146,8 @@ pub struct CollectorEngine {
     stations: Vec<StationMeta>,
     shared: Arc<Mutex<Shared>>,
     handle: Option<JoinHandle<()>>,
+    /// 診断用ロガー (任意)。収集結果のサマリが状態変化した時に呼ばれる。
+    logger: Option<Arc<dyn Fn(String) + Send + Sync>>,
 }
 
 impl CollectorEngine {
@@ -186,7 +191,14 @@ impl CollectorEngine {
             stations,
             shared: Arc::new(Mutex::new(Shared::default())),
             handle: None,
+            logger: None,
         })
+    }
+
+    /// 診断用ロガーを設定する。収集結果のサマリ (値の件数とエラー) が
+    /// 変化した時にだけ呼ばれるので、毎秒のログで溢れることはない。
+    pub fn set_logger(&mut self, logger: impl Fn(String) + Send + Sync + 'static) {
+        self.logger = Some(Arc::new(logger));
     }
 
     pub fn stations(&self) -> &[StationMeta] {
@@ -239,10 +251,11 @@ impl CollectorEngine {
         let snet_points = Arc::clone(&self.snet_points);
         let color_stops = Arc::clone(&self.color_stops);
         let shared = Arc::clone(&self.shared);
+        let logger = self.logger.clone();
 
         self.handle = Some(tokio::spawn(async move {
             loop {
-                tick(&client, &kmoni_points, &snet_points, &color_stops, &shared, &tx).await;
+                tick(&client, &kmoni_points, &snet_points, &color_stops, &shared, &tx, &logger).await;
                 // DO は alarm ハンドラ完了後に次回 alarm を +1秒で予約する
                 tokio::time::sleep(std::time::Duration::from_millis(KMONI_INTERVAL_MS as u64)).await;
             }
@@ -266,19 +279,31 @@ async fn tick(
     color_stops: &[ColorStop],
     shared: &Arc<Mutex<Shared>>,
     tx: &mpsc::UnboundedSender<Vec<u8>>,
+    logger: &Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) {
     // --- kmoni tick ---
     let kmoni_result = match collect_kmoni(client, kmoni_points, color_stops, now_unix_ms()).await {
         Ok(r) => r,
-        Err(_) => KmoniCollectResult {
+        Err(e) => KmoniCollectResult {
             data_time: None,
             values: BTreeMap::new(),
-            errors: vec!["collectKmoni threw".to_string()],
+            errors: vec![format!("collectKmoni threw: {e}")],
         },
     };
     {
         let mut s = shared.lock().unwrap();
         apply_kmoni_result(&mut s, &kmoni_result, kmoni_points);
+        if let Some(log) = logger {
+            let summary = format!(
+                "kmoni: values={} errors={:?}",
+                kmoni_result.values.len(),
+                kmoni_result.errors
+            );
+            if summary != s.last_kmoni_log {
+                s.last_kmoni_log = summary.clone();
+                log(summary);
+            }
+        }
     }
 
     // --- snet tick (60秒に1回) ---
@@ -290,15 +315,27 @@ async fn tick(
     if snet_due {
         let snet_result = match collect_snet_v2(client, snet_points, color_stops).await {
             Ok(r) => r,
-            Err(_) => SnetCollectResultV2 {
+            Err(e) => SnetCollectResultV2 {
                 data_time: 0,
                 values: BTreeMap::new(),
-                errors: vec!["collectSnetV2 threw".to_string()],
+                errors: vec![format!("collectSnetV2 threw: {e}")],
             },
         };
         let mut s = shared.lock().unwrap();
         apply_snet_result(&mut s, &snet_result, snet_points);
         s.last_snet_run_at = Some(now);
+        if let Some(log) = logger {
+            let summary = format!(
+                "snet: values={} errors={:?} data_time={}",
+                snet_result.values.len(),
+                snet_result.errors,
+                snet_result.data_time
+            );
+            if summary != s.last_snet_log {
+                s.last_snet_log = summary.clone();
+                log(summary);
+            }
+        }
     }
 
     // --- 差分算出と送信 ---

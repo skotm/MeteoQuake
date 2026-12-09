@@ -80,6 +80,7 @@ fn realtime_start_inner(
         diag_write(&format!("[rust] CollectorEngine::new failed: {e}"));
         e
     })?;
+    engine.set_logger(|msg| diag_write(&format!("[core] {msg}")));
     diag_write("[rust] engine created");
     if let Some(mut rx) = engine.start() {
         diag_write("[rust] engine started");

@@ -19,6 +19,10 @@ pub const QUERY_URL: &str =
 pub const EXPORT_IMAGE_URL: &str =
     "https://www.msil.go.jp/arcgis/rest/services/Msil/DisasterPrevImg1/ImageServer/exportImage";
 
+/// msil は Referer を見ているため、ブラウザが strict-origin-when-cross-origin
+/// で送るのと同じ「オリジンのみ」の Referer を付ける (2026-12-09 実機切り分け)。
+pub const REFERER: &str = "https://www.msil.go.jp/";
+
 // main.py から移植した固定値 (TS 正本)。EPSG:3857、日本全域をカバー。
 pub const BBOX: &str = "13409547.546603577,2713376.239114911,16907305.960932314,5966536.162931148";
 pub const IMAGE_SIZE: &str = "1000,1000"; // pixels.csv の座標系はこの解像度が前提
@@ -29,6 +33,7 @@ pub async fn fetch_latest_msil_start_time(client: &reqwest::Client) -> Result<Op
     let res = client
         .get(QUERY_URL)
         .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .header(reqwest::header::REFERER, REFERER)
         .query(&[
             ("f", "json"),
             ("where", "1=1"),
@@ -78,6 +83,7 @@ async fn fetch_and_decode_export_image(
     let res = client
         .get(EXPORT_IMAGE_URL)
         .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .header(reqwest::header::REFERER, REFERER)
         .query(&[
             ("f", "image"),
             ("time", &format!("{date_time},{date_time}")),
