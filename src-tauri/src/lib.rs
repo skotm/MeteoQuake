@@ -43,8 +43,29 @@ fn diag_log(message: String) {
 /// 収集を開始し、bootstrap スナップショット (TS `handleBootstrap` と
 /// 同形の JSON) を返す。既に収集中の場合は現在値のスナップショットを
 /// 返し、以降の差分フレームはそのスナップショット基準になる。
+///
+/// 必ず async コマンドにすること: mq-core の `CollectorEngine::start` は
+/// 内部で `tokio::spawn` するため、Tokio ランタイムの文脈で呼ぶ必要がある。
+/// 同期コマンドから呼ぶと "there is no reactor running" で panic し、
+/// Tauri の IPC 境界を越えて unwind できないためプロセスごと落ちる
+/// (2026-12-09 の実機クラッシュの原因)。
+/// あわせて本体は catch_unwind で包み、万一の panic でもアプリを
+/// 落とさずエラーとしてフロントへ返す。
 #[tauri::command]
-fn realtime_start(
+async fn realtime_start(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, RealtimeState>,
+) -> Result<serde_json::Value, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        realtime_start_inner(app, state)
+    }))
+    .unwrap_or_else(|_| {
+        diag_write("[rust] realtime_start panicked (caught)");
+        Err("realtime_start panicked (see diag.log)".to_string())
+    })
+}
+
+fn realtime_start_inner(
     app: tauri::AppHandle,
     state: tauri::State<'_, RealtimeState>,
 ) -> Result<serde_json::Value, String> {
@@ -85,9 +106,14 @@ fn realtime_start(
 #[tauri::command]
 fn realtime_stop(state: tauri::State<'_, RealtimeState>) -> Result<(), String> {
     diag_write("[rust] realtime_stop called");
-    let mut guard = state.engine.lock().unwrap();
-    if let Some(mut engine) = guard.take() {
-        engine.stop();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut guard = state.engine.lock().unwrap();
+        if let Some(mut engine) = guard.take() {
+            engine.stop();
+        }
+    }));
+    if result.is_err() {
+        diag_write("[rust] realtime_stop panicked (caught)");
     }
     Ok(())
 }

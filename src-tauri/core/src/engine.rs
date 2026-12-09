@@ -225,6 +225,10 @@ impl CollectorEngine {
     /// 収集を開始し、差分フレーム (protocol バイナリ) の受信側を返す。
     /// 既に開始している場合は何もせず、新しい受信側は返さない
     /// (二重起動防止のため `None`)。
+    ///
+    /// 注意: 内部で `tokio::spawn` するため、**Tokio ランタイムの文脈から
+    /// 呼ぶこと**。文脈外から呼ぶと "there is no reactor running" で
+    /// panic する (Tauri 側は async コマンドから呼ぶ)。
     pub fn start(&mut self) -> Option<mpsc::UnboundedReceiver<Vec<u8>>> {
         if self.handle.is_some() {
             return None;
@@ -351,6 +355,20 @@ mod tests {
         // 成功でストリークがリセットされる
         apply_kmoni_result(&mut shared, &kmoni_result(&[(1, 1.0)], &[]), &kmoni_points);
         assert_eq!(shared.kmoni_failure_streak, 0);
+    }
+
+    // start() が Tokio ランタイム文脈で動き、stop() で止まることの回帰テスト。
+    // 文脈外から呼ぶと tokio::spawn が panic する (実機クラッシュの再発防止)。
+    #[tokio::test]
+    async fn start_and_stop_within_runtime() {
+        let mut engine = CollectorEngine::with_client(reqwest::Client::new()).unwrap();
+        let rx = engine.start();
+        assert!(rx.is_some());
+        assert!(engine.is_running());
+        // 二重起動は None
+        assert!(engine.start().is_none());
+        engine.stop();
+        assert!(!engine.is_running());
     }
 
     #[test]
