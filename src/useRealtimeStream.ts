@@ -196,8 +196,18 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
       connectingOrConnectedRef.current = true;
       tauriSubscriptionWanted = true;
       setState((prev) => ({ ...prev, status: "connecting", lastError: null }));
-      void invoke("diag_log", { message: "useRealtimeStream: invoking realtime_start" }).catch(() => {});
+      // 購読を realtime_start より先に張ること。Rust 側は開始直後から
+      // 差分フレームを emit し始めるが、リスナー未登録の間に emit された
+      // イベントは捨てられる。特に初回フレームは全観測点分の値を含むため、
+      // それを落とすと「値が変化した観測点だけが少しずつ表示される」
+      // 状態になる (2026-12-10 実機で確認)。あわせて古い値は捨て、
+      // スナップショット+差分で組み立て直す。
+      valuesRef.current = new Map();
       try {
+        await subscribeTauriFrames();
+        if (stoppedRef.current || !tauriSubscriptionWanted) return;
+
+        void invoke("diag_log", { message: "useRealtimeStream: invoking realtime_start" }).catch(() => {});
         const data = await invoke<RealtimeBootstrapData>("realtime_start");
         void invoke("diag_log", { message: `realtime_start ok: stations=${(data.stations ?? []).length} values=${(data.values ?? []).length}` }).catch(() => {});
         if (stoppedRef.current || !tauriSubscriptionWanted) {
@@ -207,7 +217,11 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
           return;
         }
 
-        valuesRef.current = new Map((data.values ?? []).map((v) => [v.id, v.intensity]));
+        // invoke 中に届いた差分フレームの方がスナップショットより新しいので、
+        // 既に値がある観測点は上書きしない。
+        for (const v of data.values ?? []) {
+          if (!valuesRef.current.has(v.id)) valuesRef.current.set(v.id, v.intensity);
+        }
 
         setState((prev) => ({
           ...prev,
@@ -216,16 +230,13 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
           serverTime: data.serverTime ?? null,
         }));
 
-        await subscribeTauriFrames();
-        if (stoppedRef.current || !tauriSubscriptionWanted) return;
-
         reconnectAttemptRef.current = 0;
         setState((prev) => ({ ...prev, status: "open", lastError: null }));
       } catch (err) {
         void invoke("diag_log", { message: `realtime_start error: ${String(err)}` }).catch(() => {});
         // 終了済み、または猶予期間明けの切断済みなら、エラー表示も再試行もしない
         if (stoppedRef.current || !tauriSubscriptionWanted) return;
-        connectingOrConnectedRef.current = false;
+        teardownTauri();
         setState((prev) => ({ ...prev, status: "error", lastError: String(err) }));
         scheduleReconnect();
       }
