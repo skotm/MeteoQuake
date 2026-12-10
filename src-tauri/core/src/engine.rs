@@ -20,6 +20,7 @@ use serde::Serialize;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::display::{collect_display, encode_display_frame, is_valid_display_type, DEFAULT_DISPLAY_TYPE};
 use crate::kmoni::{collect_kmoni, KmoniCollectResult};
 use crate::loaders::{load_embedded, ColorStop, KmoniObsPoint, SnetObsPointV2};
 use crate::protocol::{diff_intensity_maps, encode_intensity_delta};
@@ -31,6 +32,17 @@ pub const KMONI_INTERVAL_MS: i64 = 1_000;
 pub const SNET_INTERVAL_MS: i64 = 60_000;
 pub const KMONI_FAILURE_THRESHOLD: u32 = 5;
 pub const SNET_FAILURE_THRESHOLD: u32 = 3;
+pub const DISPLAY_FAILURE_THRESHOLD: u32 = 5;
+
+/// エンジンからフロントへの配信イベント。
+#[derive(Debug, Clone)]
+pub enum EngineEvent {
+    /// 検知チャンネルの差分フレーム (protocol バイナリ)。
+    IntensityFrame(Vec<u8>),
+    /// 表示チャンネルの全点スナップショット (display バイナリ)。
+    /// 表示種別が `jma_s` 以外の時だけ毎tick送る。
+    DisplayFrame { display_type: String, frame: Vec<u8> },
+}
 
 /// bootstrap の観測点メタ (TS `StationMeta`)。
 #[derive(Debug, Clone, Serialize)]
@@ -72,7 +84,6 @@ impl Bootstrap {
     }
 }
 
-#[derive(Default)]
 struct Shared {
     current_values: BTreeMap<u16, f64>,
     /// 最後に送信 (または bootstrap で確定) した時点の値。差分基準。
@@ -86,6 +97,29 @@ struct Shared {
     /// 診断ログの重複抑制用 (最後に出した収集結果サマリ)。
     last_kmoni_log: String,
     last_snet_log: String,
+    /// 表示チャンネルの種別 (`jma_s` の間は追加取得しない)。
+    display_type: String,
+    display_failure_streak: u32,
+    last_display_log: String,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            current_values: BTreeMap::new(),
+            emitted_baseline: BTreeMap::new(),
+            kmoni_failure_streak: 0,
+            snet_failure_streak: 0,
+            last_kmoni_data_time: None,
+            last_snet_run_at: None,
+            last_snet_data_time: None,
+            last_kmoni_log: String::new(),
+            last_snet_log: String::new(),
+            display_type: DEFAULT_DISPLAY_TYPE.to_string(),
+            display_failure_streak: 0,
+            last_display_log: String::new(),
+        }
+    }
 }
 
 /// DO の `runKmoniTick` 相当 (純粋な状態遷移として切り出し)。
@@ -234,6 +268,23 @@ impl CollectorEngine {
         self.handle.is_some()
     }
 
+    /// 表示チャンネルの種別を切り替える。`jma_s` に戻すと追加取得は
+    /// 止まる (フロントは検知チャンネルの数値表示に戻る)。
+    pub fn set_display_type(&self, image_type: &str) -> Result<(), String> {
+        if !is_valid_display_type(image_type) {
+            return Err(format!("unknown display type: {image_type}"));
+        }
+        let mut shared = self.shared.lock().unwrap();
+        shared.display_type = image_type.to_string();
+        shared.display_failure_streak = 0;
+        shared.last_display_log = String::new();
+        Ok(())
+    }
+
+    pub fn display_type(&self) -> String {
+        self.shared.lock().unwrap().display_type.clone()
+    }
+
     /// 収集を開始し、差分フレーム (protocol バイナリ) の受信側を返す。
     /// 既に開始している場合は何もせず、新しい受信側は返さない
     /// (二重起動防止のため `None`)。
@@ -241,11 +292,11 @@ impl CollectorEngine {
     /// 注意: 内部で `tokio::spawn` するため、**Tokio ランタイムの文脈から
     /// 呼ぶこと**。文脈外から呼ぶと "there is no reactor running" で
     /// panic する (Tauri 側は async コマンドから呼ぶ)。
-    pub fn start(&mut self) -> Option<mpsc::UnboundedReceiver<Vec<u8>>> {
+    pub fn start(&mut self) -> Option<mpsc::UnboundedReceiver<EngineEvent>> {
         if self.handle.is_some() {
             return None;
         }
-        let (tx, rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (tx, rx) = mpsc::unbounded_channel::<EngineEvent>();
         let client = self.client.clone();
         let kmoni_points = Arc::clone(&self.kmoni_points);
         let snet_points = Arc::clone(&self.snet_points);
@@ -278,7 +329,7 @@ async fn tick(
     snet_points: &[SnetObsPointV2],
     color_stops: &[ColorStop],
     shared: &Arc<Mutex<Shared>>,
-    tx: &mpsc::UnboundedSender<Vec<u8>>,
+    tx: &mpsc::UnboundedSender<EngineEvent>,
     logger: &Option<Arc<dyn Fn(String) + Send + Sync>>,
 ) {
     // --- kmoni tick ---
@@ -357,7 +408,51 @@ async fn tick(
     };
     if let Some(buf) = frame {
         // 受信側が閉じていても収集は続ける (DO の個別ソケット送信失敗と同じ)
-        let _ = tx.send(buf);
+        let _ = tx.send(EngineEvent::IntensityFrame(buf));
+    }
+
+    // --- 表示チャンネル tick (jma_s 以外の時だけ毎秒追加取得) ---
+    let display_type = shared.lock().unwrap().display_type.clone();
+    if display_type != DEFAULT_DISPLAY_TYPE {
+        match collect_display(client, &display_type, kmoni_points, now_unix_ms()).await {
+            Ok((data_time, colors)) => {
+                // 取得中に種別が切り替わっていたら、この結果は捨てる
+                // (フロント側でも種別照合するが、無駄な送信を避ける)。
+                let mut s = shared.lock().unwrap();
+                if s.display_type == display_type {
+                    s.display_failure_streak = 0;
+                    if let Some(log) = logger {
+                        let summary = format!("display[{display_type}]: colors={}", colors.len());
+                        if summary != s.last_display_log {
+                            s.last_display_log = summary.clone();
+                            log(summary);
+                        }
+                    }
+                    drop(s);
+                    let frame = encode_display_frame(data_time, &colors);
+                    let _ = tx.send(EngineEvent::DisplayFrame { display_type, frame });
+                }
+            }
+            Err(e) => {
+                let mut s = shared.lock().unwrap();
+                if s.display_type == display_type {
+                    s.display_failure_streak += 1;
+                    if let Some(log) = logger {
+                        let summary = format!("display[{display_type}]: error {e}");
+                        if summary != s.last_display_log {
+                            s.last_display_log = summary.clone();
+                            log(summary);
+                        }
+                    }
+                    // 連続失敗が続いたら古い色を消すため空フレームを1回送る
+                    if s.display_failure_streak == DISPLAY_FAILURE_THRESHOLD {
+                        drop(s);
+                        let frame = encode_display_frame(now_unix_ms(), &BTreeMap::new());
+                        let _ = tx.send(EngineEvent::DisplayFrame { display_type, frame });
+                    }
+                }
+            }
+        }
     }
 }
 

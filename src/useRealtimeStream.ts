@@ -45,6 +45,34 @@ export interface RealtimeStreamState {
   // bootstrap直後・まだ差分を1件も受け取っていない間はnull。
   dataTime: Date | null;
   lastError: string | null;
+  // 表示チャンネル(Tauriのみ): id -> 生RGBのCSS色("#rrggbb")。
+  // 表示種別が jma_s の間は空のまま(数値表示を使う)。
+  displayColors: Map<number, string>;
+  displayDataTime: Date | null;
+}
+
+export interface RealtimeStreamHandle extends RealtimeStreamState {
+  // 表示種別を切り替える(Tauriのみ有効。Webでは何もしない)。
+  setDisplayType: (displayType: string) => void;
+}
+
+// 表示チャンネルのフレーム(mq-core display.rs と対):
+// [type u8=0x02][dataTime u32 unix秒][count u16][id u16][r][g][b] × count
+function decodeDisplayFrame(bytes: Uint8Array): { dataTime: Date; colors: Map<number, string> } {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const dataTime = new Date(view.getUint32(1, true) * 1000);
+  const count = view.getUint16(5, true);
+  const colors = new Map<number, string>();
+  let offset = 7;
+  for (let i = 0; i < count && offset + 5 <= bytes.byteLength; i++) {
+    const id = view.getUint16(offset, true);
+    const r = bytes[offset + 2];
+    const g = bytes[offset + 3];
+    const b = bytes[offset + 4];
+    colors.set(id, `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`);
+    offset += 5;
+  }
+  return { dataTime, colors };
 }
 
 // bootstrap(HTTP)と realtime_start(Tauriコマンド)が返す共通の形。
@@ -63,7 +91,7 @@ const RECONNECT_MAX_MS = 30_000;
 // この間に収まり、接続を維持したままにできる。
 const DISCONNECT_GRACE_MS = 60_000;
 
-export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: string): RealtimeStreamState {
+export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: string): RealtimeStreamHandle {
   const [state, setState] = useState<RealtimeStreamState>({
     status: "idle",
     stations: [],
@@ -71,7 +99,21 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
     serverTime: null,
     dataTime: null,
     lastError: null,
+    displayColors: new Map(),
+    displayDataTime: null,
   });
+  // 現在要求している表示種別。display-frame の種別照合と、
+  // 再接続時の再適用に使う。
+  const displayTypeRef = useRef("jma_s");
+
+  const setDisplayType = useCallback((displayType: string) => {
+    displayTypeRef.current = displayType;
+    // 前の種別の色が残らないよう、切り替え時点でクリアする
+    setState((prev) => ({ ...prev, displayColors: new Map(), displayDataTime: null }));
+    if (isTauri()) {
+      void invoke("realtime_set_display_type", { displayType }).catch(() => {});
+    }
+  }, []);
 
   // 受信値の実体はrefで持ち、setStateは間引いて呼ぶ
   const valuesRef = useRef<Map<number, number>>(new Map());
@@ -127,6 +169,7 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
 
     // Tauri 経路の購読状態(この effect のクロージャ内でのみ使う)
     let unlistenFrame: UnlistenFn | null = null;
+    let unlistenDisplayFrame: UnlistenFn | null = null;
     let tauriSubscriptionWanted = false;
 
     function teardownConnection() {
@@ -232,6 +275,10 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
 
         reconnectAttemptRef.current = 0;
         setState((prev) => ({ ...prev, status: "open", lastError: null }));
+        // 再接続でエンジンが作り直されていた場合に備え、表示種別を再適用する
+        if (displayTypeRef.current !== "jma_s") {
+          void invoke("realtime_set_display_type", { displayType: displayTypeRef.current }).catch(() => {});
+        }
       } catch (err) {
         void invoke("diag_log", { message: `realtime_start error: ${String(err)}` }).catch(() => {});
         // 終了済み、または猶予期間明けの切断済みなら、エラー表示も再試行もしない
@@ -270,6 +317,26 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
         return;
       }
       unlistenFrame = unlisten;
+
+      // 表示チャンネル(生RGBスナップショット)も同じタイミングで購読する
+      const unlistenDisplay = await listen<{ display_type: string; frame: number[] }>(
+        "display-frame",
+        (event) => {
+          // 種別切り替え直後に届いた旧種別のフレームは捨てる
+          if (!event.payload || event.payload.display_type !== displayTypeRef.current) return;
+          try {
+            const { dataTime, colors } = decodeDisplayFrame(Uint8Array.from(event.payload.frame ?? []));
+            setState((prev) => ({ ...prev, displayColors: colors, displayDataTime: dataTime }));
+          } catch (err) {
+            console.error("[realtime] display frame decode error", err);
+          }
+        }
+      );
+      if (stoppedRef.current || !tauriSubscriptionWanted) {
+        unlistenDisplay();
+        return;
+      }
+      unlistenDisplayFrame = unlistenDisplay;
     }
 
     function teardownTauri() {
@@ -277,6 +344,10 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
       if (unlistenFrame) {
         unlistenFrame();
         unlistenFrame = null;
+      }
+      if (unlistenDisplayFrame) {
+        unlistenDisplayFrame();
+        unlistenDisplayFrame = null;
       }
       connectingOrConnectedRef.current = false;
       void invoke("realtime_stop").catch(() => {});
@@ -361,7 +432,7 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
       if (flushTimerRef.current) clearInterval(flushTimerRef.current);
       teardownConnection();
       latestDataTimeRef.current = null;
-      setState({ status: "idle", stations: [], values: new Map(), serverTime: null, dataTime: null, lastError: null });
+      setState({ status: "idle", stations: [], values: new Map(), serverTime: null, dataTime: null, lastError: null, displayColors: new Map(), displayDataTime: null });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseUrl, token, flush, applyEntries]);
@@ -385,5 +456,5 @@ export function useRealtimeStream(baseUrl: string, enabled: boolean, token?: str
     }
   }, [enabled]);
 
-  return state;
+  return { ...state, setDisplayType };
 }

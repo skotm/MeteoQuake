@@ -1,5 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { useRealtimeStream } from "./useRealtimeStream";
+import { loadStoredDisplayType, saveDisplayType } from "./app/displayTypes";
 import { useReplayPlayer } from "./useReplayPlayer";
 import { buildReplayEewsAt } from "./replayEew";
 import { prepareShakeTest, isShakeTestFinished, computeShakeTestValues } from "./engines/shakeTestSimulation";
@@ -139,7 +141,24 @@ export default function App() {
   // 上記の通り、一度リアルタイムタブを開けば以降はアプリを閉じる
   // (このコンポーネントがアンマウントされる)までWS接続を維持し続ける。
   // トークン入力機能廃止に伴い、第3引数は空文字固定(未設定扱い)にしている。
-  const realtimeStream = useRealtimeStream(REALTIME_API_BASE_URL, realtimeEverActivated, "");
+  // Windows版(Tauri)では、規約への同意が済むまで収集を開始しない
+  // (同意画面の裏で強震モニタ等への直接取得を始めないため)。
+  const realtimeStream = useRealtimeStream(
+    REALTIME_API_BASE_URL,
+    realtimeEverActivated && (!isTauri() || isConsentUpToDate(consent)),
+    ""
+  );
+
+  // 表示種別(強震モニタ/長周期モニタ)。Windows版でのみ切り替え可能で、
+  // 地震タブの地図を左クリックした時のメニューから選ぶ。選択は保存して
+  // 次回起動時も復元する。Web版では常に jma_s のまま(メニュー自体出さない)。
+  const [displayType, setDisplayType] = useState(loadStoredDisplayType);
+  const applyDisplayType = realtimeStream.setDisplayType;
+  useEffect(() => { applyDisplayType(displayType); }, [displayType, applyDisplayType]);
+  function handleDisplayTypeChange(nextDisplayType) {
+    setDisplayType(nextDisplayType);
+    saveDisplayType(nextDisplayType);
+  }
 
   // リプレイファイル(バックフィルサーバーで生成した過去データ)の再生。
   // 読み込みは設定タブ「詳細設定」から行う。値の実際の合成(シミュレーションとの
@@ -3698,6 +3717,10 @@ export default function App() {
           showRealtimeMapLayers={showRealtimeMapLayers}
           realtimeStations={realtimeStream.stations}
           realtimeValues={displayRealtimeValues}
+          displayType={displayType}
+          displayColors={realtimeStream.displayColors}
+          onDisplayTypeChange={handleDisplayTypeChange}
+          displayMenuEnabled={isTauri()}
           realtimeIntensityThreshold={realtimeIntensityThreshold}
           realtimeRisingEnabled={realtimeRisingEnabled}
           replayJmaColorEnabled={replayPlayer.loaded && replayJmaColorEnabled}

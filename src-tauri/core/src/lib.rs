@@ -13,6 +13,7 @@
 //! - `engine`   … durable-object.ts (RealtimeDO)
 
 pub mod color;
+pub mod display;
 pub mod engine;
 pub mod image;
 pub mod kmoni;
@@ -21,7 +22,7 @@ pub mod protocol;
 pub mod snet;
 pub mod timeutil;
 
-pub use engine::{Bootstrap, CollectorEngine, StationMeta};
+pub use engine::{Bootstrap, CollectorEngine, EngineEvent, StationMeta};
 pub use loaders::{ColorStop, KmoniObsPoint, SnetObsPointV2};
 
 /// 取得系 HTTP の User-Agent。

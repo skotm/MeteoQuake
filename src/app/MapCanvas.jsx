@@ -29,6 +29,7 @@ import { aggregateByCity, buildCityFillData, cityFillOpacityExpr } from "./cityF
 import { buildTsunamiAreaColorExpr } from "./tsunamiData";
 import { TSUNAMI_ICON_BORDER, tsunamiBarWidthForZoom, tsunamiStationIconId } from "./mapIcons";
 import { Glass } from "./glass";
+import { DISPLAY_TYPE_GROUPS, displayTypeChipLabel, parseDisplayType } from "./displayTypes";
 
 
 const EMPTY_LP_AREAS = [];
@@ -131,6 +132,12 @@ export function MapCanvas({
   showRealtimeMapLayers = false,
   realtimeStations = [],
   realtimeValues = EMPTY_REALTIME_VALUES,
+  // 表示種別(Windows版のみ)。jma_s 以外では kmoni 観測点を生RGB色
+  // (displayColors)で描く。メニューは地図左クリックでカーソル近くに出す。
+  displayType = "jma_s",
+  displayColors = null,
+  onDisplayTypeChange,
+  displayMenuEnabled = false,
   realtimeIntensityThreshold = SHINDO_MIN_INTENSITY,
   realtimeRisingEnabled = false,
   // リプレイ再生中のみ意味を持つ設定。呼び出し側(App)で
@@ -201,6 +208,25 @@ export function MapCanvas({
   // 観測点をクリックした時に出す名前チップ。位置は地図の動きに追従させる(画面座標をposに持つ)。
   const [stationChip, setStationChip] = useState(null); // { lng, lat, title, sub, intensityKey }
   const [stationChipPos, setStationChipPos] = useState(null);
+
+  // 表示種別メニュー(Windows版)。地震タブの地図を左クリックすると
+  // カーソル近くに出る。{ x, y, containerW, containerH } | null。
+  const [displayMenu, setDisplayMenu] = useState(null);
+  // メニュー内の地表/地中トグル。開くたびに現在の表示種別から初期化する。
+  const [displayMenuSurface, setDisplayMenuSurface] = useState("s");
+  const displayMenuEnabledRef = useRef(displayMenuEnabled);
+  displayMenuEnabledRef.current = displayMenuEnabled;
+  const showRealtimeMapLayersRef = useRef(showRealtimeMapLayers);
+  showRealtimeMapLayersRef.current = showRealtimeMapLayers;
+  const displayTypeRef = useRef(displayType);
+  displayTypeRef.current = displayType;
+  // メニューを開いている間はEscで閉じられるようにする
+  useEffect(() => {
+    if (!displayMenu) return undefined;
+    const onKeyDown = (e) => { if (e.key === "Escape") setDisplayMenu(null); };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [displayMenu]);
 
   // リアルタイムタブで観測点をタップした時に選択される観測点(id/name/intensity等)。
   // BottomDock側の詳細カード表示に使う。onSelectEpicenterPoint等とは異なり、
@@ -1328,6 +1354,39 @@ export function MapCanvas({
             setStationChip({ lng, lat, title: p.name, sub: stationChipSub(p), intensityKey: p.intensityKey });
           });
 
+          // Windows版: 地震タブの地図を左クリックしたら、カーソル近くに
+          // 表示種別の選択メニューを出す。観測点・震源をクリックした時は
+          // 従来のチップ/選択を優先し、メニューは出さない。テスト配信の
+          // ピックモード中も出さない。
+          map.on("click", (e) => {
+            if (!displayMenuEnabledRef.current || !showRealtimeMapLayersRef.current) return;
+            if (
+              tsunamiAreaPickActiveRef.current || eewEpicenterPickActiveRef.current ||
+              quakeEpicenterPickActiveRef.current || quakeLpPickActiveRef.current ||
+              shakeTestEpicenterPickActiveRef.current
+            ) return;
+            const r = 8;
+            const layers = [
+              "station-points-symbol", "realtime-points-layer",
+              "realtime-points-icon-layer", "epicenter-points-layer",
+            ].filter((id) => map.getLayer(id));
+            const hits = layers.length
+              ? map.queryRenderedFeatures(
+                  [[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]],
+                  { layers }
+                )
+              : [];
+            if (hits.length) return;
+            const container = map.getContainer();
+            setDisplayMenuSurface(parseDisplayType(displayTypeRef.current).surface);
+            setDisplayMenu({
+              x: e.point.x,
+              y: e.point.y,
+              containerW: container.clientWidth,
+              containerH: container.clientHeight,
+            });
+          });
+
           // 警報タブ: 塗り分けられた市区町村をタップした時、regioncodeを親(App)に
           // 伝える。名称・警報種別は親側でwarningLevelMap/エリア名マスタから
           // 引くため、ここではregioncodeだけ渡せば十分。
@@ -2053,8 +2112,16 @@ export function MapCanvas({
     const detectedStationIds = gridDetectionEnabled || !detectedOutlineEnabled
       ? new Set()
       : buildDetectedStationIdSet(lastShakeEventsRef.current);
+    // 表示種別が jma_s 以外(Windows版)の間、kmoni観測点は表示チャンネルの
+    // 生RGB色で描く(しきい値・上昇中・階級アイコンは適用しない)。
+    // S-net観測点は従来どおり数値(震度)配色のまま併せて表示する。
+    // 検知・推定はこの分岐と無関係に数値で進む(下方のtick)。
+    const rawDisplayMode = displayType !== "jma_s";
     const features = realtimeStations
       .filter((s) => {
+        if (rawDisplayMode && s.source === "kmoni") {
+          return !!(displayColors && displayColors.has(s.id));
+        }
         if (!realtimeValues.has(s.id)) return false;
         const v = realtimeValues.get(s.id);
         // 震度階級換算表示では、計測震度-1.0未満の観測点は表示しない。
@@ -2062,10 +2129,15 @@ export function MapCanvas({
         return v >= realtimeIntensityThreshold;
       })
       .map((s) => {
-        const value = realtimeValues.get(s.id);
-        const useIcon = replayJmaColorEnabled && !realtimeRisingEnabled && value >= 0.5;
+        const value = realtimeValues.get(s.id) ?? SHINDO_MIN_INTENSITY;
+        const rawColor = rawDisplayMode && s.source === "kmoni"
+          ? displayColors.get(s.id)
+          : null;
+        const useIcon = !rawColor && replayJmaColorEnabled && !realtimeRisingEnabled && value >= 0.5;
         let dotColor, intensityKey, sortOrder;
-        if (useIcon) {
+        if (rawColor) {
+          dotColor = rawColor;
+        } else if (useIcon) {
           const key = intensityValueToKey(value);
           intensityKey = STATION_ICON_KEYS.includes(key) ? key : "0";
           sortOrder = STATION_ICON_KEYS.indexOf(intensityKey);
@@ -2260,7 +2332,7 @@ export function MapCanvas({
       epicenterEstimationEnabled,
       estimationMagnitudeMax: epicenterMagnitudeUnlimited ? MAGNITUDE_MAX_UNLIMITED : null,
     }, applyAnalysis);
-  }, [realtimeStations, realtimeValues, status, showRealtimeMapLayers, realtimeIntensityThreshold, realtimeRisingEnabled, replayJmaColorEnabled, shakeDetectionEnabled, epicenterEstimationEnabled, epicenterMagnitudeUnlimited, gridDetectionEnabled, detectedOutlineEnabled, gridCellsVisible, showLowConfidenceEstimates, realtimeSourceMode, replayActive, replayDataTimeMs, isWide, cameraSettings]);
+  }, [realtimeStations, realtimeValues, displayType, displayColors, status, showRealtimeMapLayers, realtimeIntensityThreshold, realtimeRisingEnabled, replayJmaColorEnabled, shakeDetectionEnabled, epicenterEstimationEnabled, epicenterMagnitudeUnlimited, gridDetectionEnabled, detectedOutlineEnabled, gridCellsVisible, showLowConfidenceEstimates, realtimeSourceMode, replayActive, replayDataTimeMs, isWide, cameraSettings]);
 
   // 緊急地震速報: P波・S波の伝播円と震源マーカーをリアルタイムに更新する。
   // eews自体は1秒間隔のstate更新(App側の生存タイマー)にしか追従しないため、
@@ -3938,6 +4010,119 @@ export function MapCanvas({
           <div style={{ fontWeight: 700, marginBottom: 2 }}>{epicenterTooltip.title}</div>
           <div>{epicenterTooltip.text}</div>
         </div>
+      )}
+
+      {/* 表示種別チップ(Windows版で jma_s 以外を表示中の時だけ)。
+          何を表示しているか分かるよう左下に小さく出す。 */}
+      {displayMenuEnabled && showRealtimeMapLayers && displayType !== "jma_s" && (
+        <div style={{
+          position: "absolute", left: 12, bottom: 28, zIndex: 15,
+          padding: "4px 10px", borderRadius: 999,
+          background: mode === "dark" ? "rgba(28,28,30,0.85)" : "rgba(255,255,255,0.9)",
+          boxShadow: "0 1px 6px rgba(0,0,0,0.3)",
+          color: tokens.text, fontSize: 11.5, fontWeight: 600,
+          pointerEvents: "none",
+        }}>
+          {displayTypeChipLabel(displayType)}
+        </div>
+      )}
+
+      {/* 表示種別メニュー(Windows版)。地図左クリックでカーソル近くに出る。
+          背景クリック/Esc/選択で閉じる。 */}
+      {displayMenu && (
+        <>
+          <div
+            onClick={() => setDisplayMenu(null)}
+            onContextMenu={(e) => { e.preventDefault(); setDisplayMenu(null); }}
+            style={{ position: "absolute", inset: 0, zIndex: 29 }}
+          />
+          <div style={{
+            position: "absolute",
+            left: Math.max(8, Math.min(displayMenu.x, displayMenu.containerW - 228)),
+            top: Math.max(8, Math.min(displayMenu.y, displayMenu.containerH - 488)),
+            width: 220, maxHeight: Math.min(480, displayMenu.containerH - 16),
+            overflowY: "auto", zIndex: 30,
+            padding: "8px 6px", borderRadius: 12,
+            background: mode === "dark" ? "rgba(28,28,30,0.95)" : "rgba(255,255,255,0.97)",
+            boxShadow: "0 4px 20px rgba(0,0,0,0.4)",
+            color: tokens.text, fontSize: 12.5,
+          }}>
+            <div style={{
+              display: "flex", alignItems: "center", justifyContent: "space-between",
+              padding: "2px 8px 8px",
+            }}>
+              <span style={{ fontWeight: 700, fontSize: 12 }}>表示種別</span>
+              <span style={{
+                display: "inline-flex", borderRadius: 8, overflow: "hidden",
+                border: `1px solid rgba(${tokens.ink},0.2)`,
+              }}>
+                {[{ v: "s", label: "地表" }, { v: "b", label: "地中" }].map(({ v, label }) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => {
+                      setDisplayMenuSurface(v);
+                      // 現在が強震モニタ系なら、その場で地表/地中を切り替える
+                      const cur = parseDisplayType(displayType);
+                      if (!cur.longPeriod && cur.surface !== v) {
+                        onDisplayTypeChange?.(`${cur.base}_${v}`);
+                      }
+                    }}
+                    style={{
+                      border: "none", cursor: "pointer",
+                      padding: "3px 12px", fontSize: 12,
+                      background: displayMenuSurface === v
+                        ? (mode === "dark" ? "rgba(255,255,255,0.22)" : "rgba(0,0,0,0.12)")
+                        : "transparent",
+                      color: tokens.text,
+                      fontWeight: displayMenuSurface === v ? 700 : 400,
+                    }}
+                  >{label}</button>
+                ))}
+              </span>
+            </div>
+            {DISPLAY_TYPE_GROUPS.map((group) => (
+              <div key={group.label}>
+                <div style={{
+                  padding: "6px 8px 2px", fontSize: 10.5, fontWeight: 700,
+                  opacity: 0.55, letterSpacing: "0.04em",
+                }}>
+                  {group.label}{group.longPeriod ? "（地表のみ）" : ""}
+                </div>
+                {group.items.map((item) => {
+                  const fullType = group.longPeriod
+                    ? `${item.base}_s`
+                    : `${item.base}_${displayMenuSurface}`;
+                  const selected = fullType === displayType;
+                  return (
+                    <button
+                      key={item.base}
+                      type="button"
+                      className="mq-display-menu-item"
+                      onClick={() => {
+                        onDisplayTypeChange?.(fullType);
+                        setDisplayMenu(null);
+                      }}
+                      style={{
+                        display: "flex", alignItems: "center", gap: 6,
+                        width: "100%", textAlign: "left",
+                        border: "none", background: "transparent", cursor: "pointer",
+                        padding: "6px 8px", borderRadius: 8,
+                        color: tokens.text, fontSize: 12.5,
+                        fontWeight: selected ? 700 : 400,
+                      }}
+                    >
+                      <span style={{ width: 14, textAlign: "center", flexShrink: 0 }}>
+                        {selected ? "✓" : ""}
+                      </span>
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </>
       )}
 
       {/* 推計震度分布の画像→ベクター変換中、観測点データの突き合わせ処理中、

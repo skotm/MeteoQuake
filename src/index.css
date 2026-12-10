@@ -120,3 +120,9 @@ code {
   user-select: none;
   white-space: nowrap;
 }
+
+/* 表示種別メニュー(Windows版)の項目ホバー。ライト/ダーク両対応のため
+   中間グレーの半透明で塗る。 */
+.mq-display-menu-item:hover {
+  background: rgba(128, 128, 128, 0.18) !important;
+}

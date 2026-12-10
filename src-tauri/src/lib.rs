@@ -17,11 +17,20 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use mq_core::CollectorEngine;
+use mq_core::{CollectorEngine, EngineEvent};
 use tauri::{Emitter, Manager};
 
 struct RealtimeState {
     engine: Mutex<Option<CollectorEngine>>,
+    /// エンジン生成前に指定された表示種別 (生成時に適用する)。
+    pending_display_type: Mutex<Option<String>>,
+}
+
+/// 表示チャンネルのイベントペイロード。
+#[derive(Clone, serde::Serialize)]
+struct DisplayFramePayload {
+    display_type: String,
+    frame: Vec<u8>,
 }
 
 static LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -81,18 +90,31 @@ fn realtime_start_inner(
         e
     })?;
     engine.set_logger(|msg| diag_write(&format!("[core] {msg}")));
+    if let Some(pending) = state.pending_display_type.lock().unwrap().take() {
+        let _ = engine.set_display_type(&pending);
+    }
     diag_write("[rust] engine created");
     if let Some(mut rx) = engine.start() {
         diag_write("[rust] engine started");
         let first = AtomicBool::new(true);
         // 差分フレームをフロントへ中継するタスク
         tauri::async_runtime::spawn(async move {
-            while let Some(frame) = rx.recv().await {
-                if first.swap(false, Ordering::Relaxed) {
-                    diag_write("[rust] first frame relayed to front");
+            while let Some(event) = rx.recv().await {
+                match event {
+                    EngineEvent::IntensityFrame(frame) => {
+                        if first.swap(false, Ordering::Relaxed) {
+                            diag_write("[rust] first frame relayed to front");
+                        }
+                        // ペイロードはバイナリ (Vec<u8>) のまま送る
+                        let _ = app.emit("realtime-frame", frame);
+                    }
+                    EngineEvent::DisplayFrame { display_type, frame } => {
+                        let _ = app.emit(
+                            "display-frame",
+                            DisplayFramePayload { display_type, frame },
+                        );
+                    }
                 }
-                // ペイロードはバイナリ (Vec<u8>) のまま送る
-                let _ = app.emit("realtime-frame", frame);
             }
             diag_write("[rust] frame relay task ended");
         });
@@ -119,6 +141,27 @@ fn realtime_stop(state: tauri::State<'_, RealtimeState>) -> Result<(), String> {
     Ok(())
 }
 
+/// 表示チャンネルの種別を切り替える (例: "acmap_s" / "abrspmx_s")。
+/// エンジン未生成の場合は保留し、生成時に適用する。
+#[tauri::command]
+fn realtime_set_display_type(
+    display_type: String,
+    state: tauri::State<'_, RealtimeState>,
+) -> Result<(), String> {
+    diag_write(&format!("[rust] realtime_set_display_type: {display_type}"));
+    if !mq_core::display::is_valid_display_type(&display_type) {
+        return Err(format!("unknown display type: {display_type}"));
+    }
+    let guard = state.engine.lock().unwrap();
+    match guard.as_ref() {
+        Some(engine) => engine.set_display_type(&display_type),
+        None => {
+            *state.pending_display_type.lock().unwrap() = Some(display_type);
+            Ok(())
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 診断ログの置き場所を先に確定し、panic をログへ残す
@@ -134,11 +177,19 @@ pub fn run() {
 
     tauri::Builder::default()
         .setup(|app| {
-            app.manage(RealtimeState { engine: Mutex::new(None) });
+            app.manage(RealtimeState {
+                engine: Mutex::new(None),
+                pending_display_type: Mutex::new(None),
+            });
             diag_write("[rust] setup done");
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![realtime_start, realtime_stop, diag_log])
+        .invoke_handler(tauri::generate_handler![
+            realtime_start,
+            realtime_stop,
+            realtime_set_display_type,
+            diag_log
+        ])
         .run(tauri::generate_context!())
         .expect("error while running MeteoQuake");
 }

@@ -16,12 +16,29 @@ use crate::timeutil::jst_parts;
 use crate::USER_AGENT;
 
 pub const KMONI_BASE_URL: &str = "http://www.kmoni.bosai.go.jp/data/map_img/RealTimeImg/jma_s";
+pub const KMONI_REALTIME_BASE: &str = "http://www.kmoni.bosai.go.jp/data/map_img/RealTimeImg";
+/// 長周期地震動モニタ (lmoni)。URL 形式は kmoni と同じだがパスが異なる
+/// (2026-12-08 実地確認済み)。
+pub const LMONI_REALTIME_BASE: &str =
+    "https://www.lmoni.bosai.go.jp/monitor/data/data/map_img/RealTimeImg";
 
 /// TS `buildJmaSImageUrl`。`time_ms` は unix ミリ秒、表記は JST。
 pub fn build_jma_s_image_url(time_ms: i64) -> String {
+    build_monitor_image_url("jma_s", time_ms)
+}
+
+/// 表示種別 (`jma_s` / `acmap_b` / `rsp1000_s` / `abrspmx_s` 等) の
+/// 画像URL。`abrsp*` は長周期モニタ (lmoni)、それ以外は強震モニタ
+/// (kmoni)。どちらも JST 表記・同じファイル名規則。
+pub fn build_monitor_image_url(image_type: &str, time_ms: i64) -> String {
+    let base = if image_type.starts_with("abrsp") {
+        LMONI_REALTIME_BASE
+    } else {
+        KMONI_REALTIME_BASE
+    };
     let (y, mo, d, h, mi, s) = jst_parts(time_ms);
     format!(
-        "{KMONI_BASE_URL}/{y:04}{mo:02}{d:02}/{y:04}{mo:02}{d:02}{h:02}{mi:02}{s:02}.jma_s.gif"
+        "{base}/{image_type}/{y:04}{mo:02}{d:02}/{y:04}{mo:02}{d:02}{h:02}{mi:02}{s:02}.{image_type}.gif"
     )
 }
 
@@ -119,10 +136,21 @@ pub async fn fetch_latest_jma_s_image(
     now_ms: i64,
     opts: FetchLatestOptions,
 ) -> Result<Option<(DecodedImage, i64)>, String> {
+    fetch_latest_monitor_image(client, "jma_s", now_ms, opts).await
+}
+
+/// 表示種別を指定した汎用版。404 なら遅延を広げてリトライする
+/// (jma_s と同じ規則。表示チャンネルでもそのまま使う)。
+pub async fn fetch_latest_monitor_image(
+    client: &reqwest::Client,
+    image_type: &str,
+    now_ms: i64,
+    opts: FetchLatestOptions,
+) -> Result<Option<(DecodedImage, i64)>, String> {
     for i in 0..opts.max_retries {
         let delay = opts.initial_delay_seconds + i as i64 * opts.retry_step_seconds;
         let t = now_ms - delay * 1000;
-        let url = build_jma_s_image_url(t);
+        let url = build_monitor_image_url(image_type, t);
         if let Some(image) = fetch_and_decode_gif(client, &url).await? {
             return Ok(Some((image, t)));
         }
