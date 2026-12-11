@@ -2027,6 +2027,13 @@ export function MapCanvas({
   const mapInteractingRef = useRef(false);
   const pendingRealtimeFeaturesRef = useRef(null);
   const lastRealtimeSigRef = useRef(null);
+  // 平常時のsetData間引き用(下のfeature反映effect参照)。
+  const lastRealtimeApplyAtRef = useRef(0);
+  const realtimeApplyTimerRef = useRef(null);
+  const lastRealtimeFeatureCountRef = useRef(0);
+  useEffect(() => () => {
+    if (realtimeApplyTimerRef.current) clearTimeout(realtimeApplyTimerRef.current);
+  }, []);
   useEffect(() => {
     const map = mapRef.current;
     if (!map || status !== "ready") return;
@@ -2042,6 +2049,8 @@ export function MapCanvas({
         const source = map.getSource("realtime-points");
         if (source) {
           lastRealtimeSigRef.current = pending.sig;
+          lastRealtimeApplyAtRef.current = Date.now();
+          lastRealtimeFeatureCountRef.current = pending.features.length;
           source.setData({ type: "FeatureCollection", features: pending.features });
         }
       }
@@ -2179,15 +2188,51 @@ export function MapCanvas({
       // 【要件R2: 再描画の削減】setDataはワーカーでの再タイル化を伴うため、
       // 見た目が前回と変わらない更新と、地図の操作中(パン・ズーム)の更新を避ける。
       // - 署名(表示に効くプロパティだけの連結)が前回適用分と同じならsetDataしない。
-      //   平常時(しきい値未満でfeaturesが空のまま等)はこれで大半の更新が止まる。
       // - 操作中は最新のfeaturesを保留し、操作終了時(moveend)に1回だけ適用する。
+      // - 平常時(最大計測震度0.5未満)は色の微小な揺れでも署名が変わって
+      //   全点setDataが最大2Hzで走り続けるため、適用を2秒間隔まで間引く。
+      //   揺れ始めたら(0.5以上)即時適用に戻る。リプレイ中と、表示点数が
+      //   大きく変わった時(しきい値変更・表示種別切替等)も即時適用する。
       // 検知・推定のtickとスナップショット更新はこの分岐の外で常に行う(止めない)。
       const sig = features.map(f => `${f.properties.id}:${f.properties.dotColor || ""}:${f.properties.intensityKey || ""}:${f.properties.isDetected ? 1 : 0}`).join(",");
+      const maxIntensity = features.length ? features[features.length - 1].properties.intensity : -Infinity;
+      const urgent = replayActive
+        || maxIntensity >= 0.5
+        || Math.abs(features.length - lastRealtimeFeatureCountRef.current) > 50;
+      const nowMs = Date.now();
       if (mapInteractingRef.current) {
         pendingRealtimeFeaturesRef.current = { features, sig };
       } else if (sig !== lastRealtimeSigRef.current) {
-        lastRealtimeSigRef.current = sig;
-        source.setData({ type: "FeatureCollection", features });
+        if (!urgent && nowMs - lastRealtimeApplyAtRef.current < 2000) {
+          // 平常時の間引き: 最新分だけ保留し、期限に1回だけ適用する
+          pendingRealtimeFeaturesRef.current = { features, sig };
+          if (!realtimeApplyTimerRef.current) {
+            const waitMs = 2000 - (nowMs - lastRealtimeApplyAtRef.current);
+            realtimeApplyTimerRef.current = setTimeout(() => {
+              realtimeApplyTimerRef.current = null;
+              const pending = pendingRealtimeFeaturesRef.current;
+              pendingRealtimeFeaturesRef.current = null;
+              const src = mapRef.current?.getSource("realtime-points");
+              if (pending && src && !mapInteractingRef.current
+                  && pending.sig !== lastRealtimeSigRef.current) {
+                lastRealtimeSigRef.current = pending.sig;
+                lastRealtimeApplyAtRef.current = Date.now();
+                lastRealtimeFeatureCountRef.current = pending.features.length;
+                src.setData({ type: "FeatureCollection", features: pending.features });
+              }
+            }, waitMs);
+          }
+        } else {
+          if (realtimeApplyTimerRef.current) {
+            clearTimeout(realtimeApplyTimerRef.current);
+            realtimeApplyTimerRef.current = null;
+          }
+          pendingRealtimeFeaturesRef.current = null;
+          lastRealtimeSigRef.current = sig;
+          lastRealtimeApplyAtRef.current = nowMs;
+          lastRealtimeFeatureCountRef.current = features.length;
+          source.setData({ type: "FeatureCollection", features });
+        }
       }
     }
 
