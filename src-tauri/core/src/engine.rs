@@ -345,14 +345,16 @@ async fn tick(
         let mut s = shared.lock().unwrap();
         apply_kmoni_result(&mut s, &kmoni_result, kmoni_points);
         if let Some(log) = logger {
-            let summary = format!(
-                "kmoni: values={} errors={:?}",
-                kmoni_result.values.len(),
-                kmoni_result.errors
-            );
-            if summary != s.last_kmoni_log {
-                s.last_kmoni_log = summary.clone();
-                log(summary);
+            // 値の件数は毎秒揺れるため、重複抑制のキーはエラー状態だけにする
+            // (件数まで含めると毎秒 diag.log へ書き込むことになる)。
+            let key = format!("{:?}", kmoni_result.errors);
+            if key != s.last_kmoni_log {
+                s.last_kmoni_log = key;
+                log(format!(
+                    "kmoni: values={} errors={:?}",
+                    kmoni_result.values.len(),
+                    kmoni_result.errors
+                ));
             }
         }
     }
@@ -376,15 +378,15 @@ async fn tick(
         apply_snet_result(&mut s, &snet_result, snet_points);
         s.last_snet_run_at = Some(now);
         if let Some(log) = logger {
-            let summary = format!(
-                "snet: values={} errors={:?} data_time={}",
-                snet_result.values.len(),
-                snet_result.errors,
-                snet_result.data_time
-            );
-            if summary != s.last_snet_log {
-                s.last_snet_log = summary.clone();
-                log(summary);
+            let key = format!("{:?}", snet_result.errors);
+            if key != s.last_snet_log {
+                s.last_snet_log = key;
+                log(format!(
+                    "snet: values={} errors={:?} data_time={}",
+                    snet_result.values.len(),
+                    snet_result.errors,
+                    snet_result.data_time
+                ));
             }
         }
     }
@@ -422,10 +424,11 @@ async fn tick(
                 if s.display_type == display_type {
                     s.display_failure_streak = 0;
                     if let Some(log) = logger {
-                        let summary = format!("display[{display_type}]: colors={}", colors.len());
-                        if summary != s.last_display_log {
-                            s.last_display_log = summary.clone();
-                            log(summary);
+                        // 件数は毎秒揺れるので、正常状態への遷移時だけ記録する
+                        let key = format!("ok:{display_type}");
+                        if key != s.last_display_log {
+                            s.last_display_log = key;
+                            log(format!("display[{display_type}]: colors={}", colors.len()));
                         }
                     }
                     drop(s);

@@ -18,7 +18,8 @@
         "height": 800,
         "minWidth": 900,
         "minHeight": 600,
-        "resizable": true
+        "resizable": true,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --ignore-gpu-blocklist --enable-gpu-rasterization"
       }
     ],
     "security": {
