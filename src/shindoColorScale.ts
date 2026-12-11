@@ -151,3 +151,30 @@ export function intensityToShindoColor(value: number): string {
 
 /** データが無い/無効な観測点用の表示色(半透明グレー) */
 export const NO_DATA_COLOR = "rgba(128,128,128,0.4)";
+
+/**
+ * 生RGB色("#rrggbb")から、グラデーション上の位置(震度換算値-3〜7)を
+ * 最近傍ストップで求める。表示種別が震度以外(加速度等)の時も、公式凡例では
+ * 同じグラデーションに目盛りだけが対応付けられているため、この位置を
+ * 共通のしきい値判定に使える。色は繰り返し現れるので結果をキャッシュする。
+ */
+const hexToIntensityCache = new Map<string, number>();
+export function shindoHexColorToIntensity(hex: string): number {
+  const cached = hexToIntensityCache.get(hex);
+  if (cached !== undefined) return cached;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  let best = MIN_INTENSITY;
+  let bestDist = Infinity;
+  for (const [v, sr, sg, sb] of COLOR_STOPS) {
+    const d = (r - sr) ** 2 + (g - sg) ** 2 + (b - sb) ** 2;
+    if (d < bestDist) {
+      bestDist = d;
+      best = v;
+    }
+  }
+  if (hexToIntensityCache.size > 4096) hexToIntensityCache.clear();
+  hexToIntensityCache.set(hex, best);
+  return best;
+}

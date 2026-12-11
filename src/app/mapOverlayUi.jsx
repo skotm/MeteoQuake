@@ -6,6 +6,7 @@ import { Glass, PressableButton } from "./glass";
 import { findEpicenterNameByPoint, findSingleEpicenterPlace } from "./geo";
 import { loadEpicenterNamesData, loadGeoData } from "./mapDataLoaders";
 import { TSUNAMI_GRADE_INFO, tsunamiGradeInfo, tsunamiHeightBandGrade } from "./tsunamiData";
+import { displayTypeScale } from "./displayTypes";
 
 
 /* ─────────────────────────────────────────────────────
@@ -181,13 +182,10 @@ const SHINDO_GRADIENT_CSS = (() => {
   return `linear-gradient(to right, ${stops.join(", ")})`;
 })();
 
-const SHINDO_THRESHOLD_TICKS = (() => {
-  const ticks = [];
-  for (let v = Math.ceil(SHINDO_MIN_INTENSITY); v <= Math.floor(SHINDO_MAX_INTENSITY); v++) ticks.push(v);
-  return ticks;
-})();
-
-export function RealtimeIntensityThresholdBar({ threshold, onChangeThreshold }) {
+export function RealtimeIntensityThresholdBar({ threshold, onChangeThreshold, displayType = "jma_s" }) {
+  // 表示種別(Windows版)に応じて目盛りラベルと単位を切り替える。
+  // グラデーションとマーカー位置(震度換算値-3〜7)は全種別で共通。
+  const scale = displayTypeScale(displayType);
   const { tokens } = useContext(ThemeContext);
   const trackRef = useRef(null);
   const [dragging, setDragging] = useState(false);
@@ -235,7 +233,7 @@ export function RealtimeIntensityThresholdBar({ threshold, onChangeThreshold }) 
               cursor: "pointer",
             }}
           >
-            {SHINDO_THRESHOLD_TICKS.map(v => (
+            {scale.ticks.map(([v]) => (
               <div key={v} style={{
                 position: "absolute",
                 left: `${((v - SHINDO_MIN_INTENSITY) / (SHINDO_MAX_INTENSITY - SHINDO_MIN_INTENSITY)) * 100}%`,
@@ -282,9 +280,9 @@ export function RealtimeIntensityThresholdBar({ threshold, onChangeThreshold }) 
             }}
           />
 
-          {/* 目盛りラベル */}
+          {/* 目盛りラベル(表示種別ごとの値。単位は右端に添える) */}
           <div style={{ position: "relative", height: 10, marginTop: 1 }}>
-            {SHINDO_THRESHOLD_TICKS.map(v => (
+            {scale.ticks.map(([v, label]) => (
               <span key={v} style={{
                 position: "absolute",
                 left: `${((v - SHINDO_MIN_INTENSITY) / (SHINDO_MAX_INTENSITY - SHINDO_MIN_INTENSITY)) * 100}%`,
@@ -298,10 +296,21 @@ export function RealtimeIntensityThresholdBar({ threshold, onChangeThreshold }) 
                 color: `rgba(${tokens.ink},0.75)`,
                 whiteSpace: "nowrap",
               }}>
-                {v}
+                {label}
               </span>
             ))}
           </div>
+          {scale.unit && (
+            <div style={{
+              textAlign: "right",
+              fontSize: 8,
+              lineHeight: "10px",
+              fontWeight: 700,
+              color: `rgba(${tokens.ink},0.55)`,
+            }}>
+              {scale.unit}
+            </div>
+          )}
         </div>
       </div>
     </Glass>

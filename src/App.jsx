@@ -4114,6 +4114,7 @@ export default function App() {
               <RealtimeIntensityThresholdBar
                 threshold={realtimeIntensityThreshold}
                 onChangeThreshold={handleChangeRealtimeIntensityThreshold}
+                displayType={displayType}
               />
             )}
           </div>

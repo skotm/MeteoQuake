@@ -1,4 +1,4 @@
-import { MIN_INTENSITY as SHINDO_MIN_INTENSITY, intensityToShindoColor } from "../shindoColorScale";
+import { MIN_INTENSITY as SHINDO_MIN_INTENSITY, intensityToShindoColor, shindoHexColorToIntensity } from "../shindoColorScale";
 import { NOWCAST_BOUNDS, nowcastProtocolUrl, precipProtocolUrl, wdistProtocolUrl } from "./weather/nowcast";
 import { registerNowcastProtocol, registerPrecipProtocol, registerWdistProtocol } from "./weather/typhoon";
 import { registerRiskProtocol, riskProtocolUrl } from "./weather/risk";
@@ -2122,15 +2122,22 @@ export function MapCanvas({
       ? new Set()
       : buildDetectedStationIdSet(lastShakeEventsRef.current);
     // 表示種別が jma_s 以外(Windows版)の間、kmoni観測点は表示チャンネルの
-    // 生RGB色で描く(しきい値・上昇中・階級アイコンは適用しない)。
-    // S-net観測点は従来どおり数値(震度)配色のまま併せて表示する。
+    // 生RGB色で描く(上昇中・階級アイコンは適用しない)。
+    // しきい値は生色をグラデーション上の位置(震度換算値)に直して適用する
+    // (値域バーの目盛りだけが種別ごとに変わり、位置は共通)。
+    // S-net観測点は震度表示(jma)の間だけ数値配色で併せて表示し、
+    // 震度以外の表示種別では表示しない(震度値しか持たないため)。
     // 検知・推定はこの分岐と無関係に数値で進む(下方のtick)。
     const rawDisplayMode = displayType !== "jma_s";
+    const displayBaseType = parseDisplayType(displayType).base;
     const features = realtimeStations
       .filter((s) => {
         if (rawDisplayMode && s.source === "kmoni") {
-          return !!(displayColors && displayColors.has(s.id));
+          const rawColor = displayColors?.get(s.id);
+          if (!rawColor) return false;
+          return shindoHexColorToIntensity(rawColor) >= realtimeIntensityThreshold;
         }
+        if (displayBaseType !== "jma" && s.source === "snet") return false;
         if (!realtimeValues.has(s.id)) return false;
         const v = realtimeValues.get(s.id);
         // 震度階級換算表示では、計測震度-1.0未満の観測点は表示しない。

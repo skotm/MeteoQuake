@@ -76,6 +76,47 @@ export function displayTypeChipLabel(displayType) {
   return `${p.label}・${p.surface === "b" ? "地中" : "地表"}`;
 }
 
+// 値域バー(しきい値スライダー)用のスケール定義。
+// 全種別とも公式凡例では同じグラデーションで、位置は震度換算値(-3〜7)で
+// 共通に持つ。種別ごとに目盛りラベルと単位だけが変わる(公式の凡例画像
+// ScaleImg / ScaleImg2 で確認済み)。ticks は [震度換算位置, ラベル]。
+// 長周期は色の対応がやや特殊なため、位置→Sva の換算は近似。
+const SCALE_TICKS = {
+  jma: {
+    unit: null,
+    ticks: [[-3, "-3"], [-2, "-2"], [-1, "-1"], [0, "0"], [1, "1"], [2, "2"], [3, "3"], [4, "4"], [5, "5"], [6, "6"], [7, "7"]],
+  },
+  acmap: {
+    unit: "gal",
+    ticks: [[-3, "0.01"], [-1, "0.1"], [1, "1"], [3, "10"], [5, "100"], [7, "1000"]],
+  },
+  vcmap: {
+    unit: "cm/s",
+    ticks: [[-3, "0.001"], [-1, "0.01"], [1, "0.1"], [3, "1"], [5, "10"], [7, "100"]],
+  },
+  dcmap: {
+    unit: "cm",
+    ticks: [[-3, "0.0001"], [-1, "0.001"], [1, "0.01"], [3, "0.1"], [5, "1"], [7, "10"]],
+  },
+  // 応答スペクトルは速度と同じスケール
+  rsp: {
+    unit: "cm/s",
+    ticks: [[-3, "0.001"], [-1, "0.01"], [1, "0.1"], [3, "1"], [5, "10"], [7, "100"]],
+  },
+  // 長周期: Sva[cm/s] 0.001〜1000。位置 I に対して log10(Sva) = 0.6I - 1.2
+  abrsp: {
+    unit: "Sva cm/s",
+    ticks: [[-3, "0.001"], [-1.33, "0.01"], [0.33, "0.1"], [2, "1"], [3.67, "10"], [5.33, "100"], [7, "1000"]],
+  },
+};
+
+export function displayTypeScale(displayType) {
+  const { base } = parseDisplayType(displayType);
+  if (base.startsWith("rsp")) return SCALE_TICKS.rsp;
+  if (base.startsWith("abrsp")) return SCALE_TICKS.abrsp;
+  return SCALE_TICKS[base] || SCALE_TICKS.jma;
+}
+
 const STORAGE_KEY = "mq-display-type";
 
 export function loadStoredDisplayType() {
