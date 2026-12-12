@@ -317,7 +317,15 @@ async fn open_sub_window(
     .min_inner_size(360.0, 280.0)
     .always_on_top(always_on_top)
     .decorations(decorations)
-    .visible(visible);
+    .visible(visible)
+    // メインウィンドウ (tauri.conf.json) と同じ WebView2 引数を指定する。
+    // 既存の WebView2 環境とオプションが食い違うと、Windows では
+    // ERROR_INVALID_STATE (0x8007139F) で webview 生成に失敗する。
+    .additional_browser_args(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+         --autoplay-policy=no-user-gesture-required \
+         --ignore-gpu-blocklist --enable-gpu-rasterization",
+    );
     if let Some((x, y)) = sub_window_position(&app, &mode, width, height) {
         builder = builder.position(x, y);
     }
