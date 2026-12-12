@@ -19,7 +19,7 @@ export const FOCUS_FIT_EXTRA_PX = 64;    // fitする時に、端から離して
 const BASE_INSET = { top: 72, right: 24, bottom: 24, left: 24 };
 
 // 地図コンテナのうち、フローティングに隠れている分(px)を、fitBoundsのpadding形式で返す。
-export function getFloatingInsets(map, isWide) {
+export function getFloatingInsets(map, isWide, options = {}) {
   const container = map.getContainer();
   const cr = container.getBoundingClientRect();
   const insets = { ...BASE_INSET };
@@ -28,8 +28,10 @@ export function getFloatingInsets(map, isWide) {
     const pr = panel.getBoundingClientRect();
     if (isWide) insets.left = Math.max(insets.left, pr.right - cr.left + 16);
     else insets.bottom = Math.max(insets.bottom, cr.bottom - pr.top + 16);
-  } else {
-    // パネルが取得できない時の目安(横画面: 左のパネル+タブ、縦画面: 下のシート)
+  } else if (!options.panelHidden) {
+    // パネルが取得できない時の目安(横画面: 左のパネル+タブ、縦画面: 下のシート)。
+    // サブウィンドウのようにパネル自体が無い画面では使わない(左が空いて
+    // ズームも浅くなるため)。
     if (isWide) insets.left = 460; else insets.bottom = 220;
   }
   // 見える領域が小さくなりすぎないように上限を設ける
@@ -61,7 +63,7 @@ export function focusMapOnPoints(map, points, isWide, options = {}) {
   // fitした直後の点が、すぐ「端からはみ出しそう」(pointsNeedRefit)と判定されて、毎回
   // 調整し直す動きにならないよう、fitの余白は、はみ出し判定の余白より広く取る
   // (全周に同じ幅を足すので、フローティングを除いた部分の中心は変わらない)。
-  const ins = getFloatingInsets(map, isWide);
+  const ins = getFloatingInsets(map, isWide, options);
   const extra = FOCUS_FIT_EXTRA_PX;
   map.fitBounds(boundsOf(points, options.minSpanKm ?? FOCUS_MIN_SPAN_KM), {
     padding: { top: ins.top + extra, right: ins.right + extra, bottom: ins.bottom + extra, left: ins.left + extra },
@@ -72,10 +74,10 @@ export function focusMapOnPoints(map, points, isWide, options = {}) {
 
 // 点のどれかが、見える領域(フローティングを除いた部分)の端からはみ出している/
 // はみ出しそうなら true。
-export function pointsNeedRefit(map, points, isWide) {
+export function pointsNeedRefit(map, points, isWide, options = {}) {
   if (!map || !points || points.length === 0) return false;
   const cr = map.getContainer().getBoundingClientRect();
-  const ins = getFloatingInsets(map, isWide);
+  const ins = getFloatingInsets(map, isWide, options);
   const m = FOCUS_EDGE_MARGIN_PX;
   for (const p of points) {
     const px = map.project([p.lon, p.lat]);

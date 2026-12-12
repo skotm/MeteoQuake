@@ -45,21 +45,21 @@ export class ShakeCameraFollower {
     return settings.autoResume && !this.userMoving && nowMs - this.lastUserAt >= SHAKE_RESUME_MS;
   }
 
-  _resume(map, isWide, nowMs) {
+  _resume(map, isWide, nowMs, panelHidden) {
     this.userOverride = false;
     this.lastFitAt = nowMs;
-    focusMapOnPoints(map, this.points, isWide, { duration: 800 });
+    focusMapOnPoints(map, this.points, isWide, { duration: 800, panelHidden });
     return "resume";
   }
 
   // 操作が終わってから一定時間後にタイマーから呼ぶ(tickとは別に、無操作の経過を確かめる)。
-  checkResume({ map, isWide, nowMs, settings }) {
+  checkResume({ map, isWide, nowMs, settings, panelHidden }) {
     if (!settings.shakeFollow || !this.following || !this.userOverride || this.points.length === 0) return null;
-    return this._idleEnough(nowMs, settings) ? this._resume(map, isWide, nowMs) : null;
+    return this._idleEnough(nowMs, settings) ? this._resume(map, isWide, nowMs, panelHidden) : null;
   }
 
   // 揺れ検知エンジンを1tick進めるたびに呼ぶ。行った動作("start" | "refit" | "resume" | null)を返す。
-  tick({ map, events, isWide, nowMs, settings }) {
+  tick({ map, events, isWide, nowMs, settings, panelHidden }) {
     if (!settings.shakeFollow) { this.reset(); return null; }
     const { active, points } = pickShakeFollowPoints(events);
     if (!active) {
@@ -72,13 +72,13 @@ export class ShakeCameraFollower {
       this.lastFitAt = nowMs;
       if (this.userMoving) { this.userOverride = true; return null; } // 操作中なら、終わってから(resume)合わせる
       this.userOverride = false;
-      focusMapOnPoints(map, this.points, isWide);
+      focusMapOnPoints(map, this.points, isWide, { panelHidden });
       return "start";
     }
-    if (this.userOverride) return this._idleEnough(nowMs, settings) ? this._resume(map, isWide, nowMs) : null;
-    if (nowMs - this.lastFitAt >= SHAKE_REFIT_MIN_INTERVAL_MS && pointsNeedRefit(map, this.points, isWide)) {
+    if (this.userOverride) return this._idleEnough(nowMs, settings) ? this._resume(map, isWide, nowMs, panelHidden) : null;
+    if (nowMs - this.lastFitAt >= SHAKE_REFIT_MIN_INTERVAL_MS && pointsNeedRefit(map, this.points, isWide, { panelHidden })) {
       this.lastFitAt = nowMs;
-      focusMapOnPoints(map, this.points, isWide, { duration: 800 });
+      focusMapOnPoints(map, this.points, isWide, { duration: 800, panelHidden });
       return "refit";
     }
     return null;

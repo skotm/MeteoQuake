@@ -2,7 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } fr
 import { isTauri } from "@tauri-apps/api/core";
 import { useRealtimeStream } from "./useRealtimeStream";
 import { loadStoredDisplayType, saveDisplayType } from "./app/displayTypes";
-import { parseSubWindowParams, openSubWindow, SubWindowEventCards, serializeSharedDetection, deserializeSharedDetection, emitSharedDetection, listenSharedDetection } from "./app/subWindow";
+import { parseSubWindowParams, openSubWindow, SubWindowEventCards, SubWindowClock, serializeSharedDetection, deserializeSharedDetection, emitSharedDetection, listenSharedDetection } from "./app/subWindow";
 import { displayTypeChipLabel } from "./app/displayTypes";
 
 // サブウィンドウ(地震タブ単体表示)として起動されたかどうか。
@@ -180,6 +180,7 @@ export default function App() {
 
   // 「別ウィンドウを開く」(地図左クリックメニューの最上部、Windows版メインのみ)
   const [subWindowError, setSubWindowError] = useState(null);
+  const [showSubClock, setShowSubClock] = useState(true);
   function handleOpenSubWindow() {
     setSubWindowError(null);
     openSubWindow(displayType).catch((e) => setSubWindowError(String(e)));
@@ -3669,6 +3670,9 @@ export default function App() {
 
       {/* サブウィンドウ: 通常時は地図のみ。EEW/検知時だけカードを
           フローティングの一部として表示する */}
+      {SUB_WINDOW && showSubClock && (
+        <SubWindowClock dataTimeMs={realtimeDataTimeForMap?.getTime?.() ?? realtimeDataTimeForMap ?? null}/>
+      )}
       {SUB_WINDOW && (
         <SubWindowEventCards
           eews={effectiveEews}
@@ -3821,6 +3825,8 @@ export default function App() {
           cameraSettings={mapCameraSettings}
           onShakeEventsChange={SUB_WINDOW ? undefined : setShakeEvents}
           sharedAnalysis={sharedAnalysis}
+          panelHidden={!!SUB_WINDOW}
+          clockToggle={SUB_WINDOW ? { enabled: showSubClock, onToggle: () => setShowSubClock((v) => !v) } : null}
           epicenterEstimationEnabled={epicenterEstimationEnabled}
           epicenterMagnitudeUnlimited={hasLinkedShakeTest}
           gridDetectionEnabled={shakeDetectionEnabled && gridDetectionEnabled}

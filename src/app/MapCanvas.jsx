@@ -140,6 +140,8 @@ export function MapCanvas({
   displayMenuEnabled = false,
   onOpenSubWindow,
   sharedAnalysis = null,
+  panelHidden = false,
+  clockToggle = null,
   realtimeIntensityThreshold = SHINDO_MIN_INTENSITY,
   realtimeRisingEnabled = false,
   // リプレイ再生中のみ意味を持つ設定。呼び出し側(App)で
@@ -217,6 +219,8 @@ export function MapCanvas({
   // メニュー内の地表/地中トグル。開くたびに現在の表示種別から初期化する。
   const [displayMenuSurface, setDisplayMenuSurface] = useState("s");
   const displayMenuEnabledRef = useRef(displayMenuEnabled);
+  const panelHiddenRef = useRef(panelHidden);
+  panelHiddenRef.current = panelHidden;
   displayMenuEnabledRef.current = displayMenuEnabled;
   const showRealtimeMapLayersRef = useRef(showRealtimeMapLayers);
   showRealtimeMapLayersRef.current = showRealtimeMapLayers;
@@ -1360,8 +1364,18 @@ export function MapCanvas({
           // 表示種別の選択メニューを出す。観測点・震源をクリックした時は
           // 従来のチップ/選択を優先し、メニューは出さない。テスト配信の
           // ピックモード中も出さない。
+          let menuDownPoint = null;
+          map.on("mousedown", (e) => { menuDownPoint = e.point; });
+          map.on("touchstart", (e) => { menuDownPoint = e.point; });
           map.on("click", (e) => {
             if (!displayMenuEnabledRef.current || !showRealtimeMapLayersRef.current) return;
+            // ドラッグ(地図移動)の終わりのclickでは出さない
+            if (menuDownPoint) {
+              const dx = e.point.x - menuDownPoint.x;
+              const dy = e.point.y - menuDownPoint.y;
+              menuDownPoint = null;
+              if (dx * dx + dy * dy > 36) return;
+            }
             if (
               tsunamiAreaPickActiveRef.current || eewEpicenterPickActiveRef.current ||
               quakeEpicenterPickActiveRef.current || quakeLpPickActiveRef.current ||
@@ -1749,7 +1763,7 @@ export function MapCanvas({
       || (t.latitude != null && t.longitude != null ? t : null);
     if (!hit) return;
     const lng = hit.longitude, lat = hit.latitude;
-    const ins = getFloatingInsets(map, isWide);
+    const ins = getFloatingInsets(map, isWide, { panelHidden: panelHiddenRef.current });
     const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     // フローティングに隠れていない部分の中心に来るよう、オフセットで寄せる
     map.easeTo({
@@ -1988,7 +2002,7 @@ export function MapCanvas({
       clearTimer();
       timer = setTimeout(() => {
         timer = null;
-        follower.checkResume({ map, isWide: isWideRef.current, nowMs: Date.now(), settings: cameraSettingsRef.current });
+        follower.checkResume({ map, isWide: isWideRef.current, nowMs: Date.now(), settings: cameraSettingsRef.current, panelHidden: panelHiddenRef.current });
       }, SHAKE_RESUME_MS + 30);
     };
     map.on("movestart", onMoveStart);
@@ -2279,6 +2293,7 @@ export function MapCanvas({
       if (showRealtimeMapLayers) {
         shakeFollowerRef.current.tick({
           map, events: shakeEvents, isWide, nowMs: Date.now(), settings: cameraSettings,
+          panelHidden: panelHiddenRef.current,
         });
       }
       lastShakeEventsRef.current = shakeEvents;
@@ -2539,7 +2554,7 @@ export function MapCanvas({
     const fresh = pickEewsToFocus(eews, focusedEewEventIdsRef.current);
     if (fresh.length === 0 || !cameraSettings.eewFocus) return;
 
-    focusMapOnPoints(map, fresh.map(e => ({ lat: e.latitude, lon: e.longitude })), isWide);
+    focusMapOnPoints(map, fresh.map(e => ({ lat: e.latitude, lon: e.longitude })), isWide, { panelHidden: panelHiddenRef.current });
   }, [eews, status, isWide, cameraSettings.eewFocus]);
 
   // 緊急地震速報: areas[]に予測震度がある場合、その地域を細分区域.json上で
@@ -4128,6 +4143,29 @@ export function MapCanvas({
                   }}
                 >
                   別ウィンドウを開く
+                </button>
+                <div style={{ height: 1, background: `rgba(${tokens.ink},0.14)`, margin: "4px 8px 6px" }}/>
+              </>
+            )}
+            {clockToggle && (
+              <>
+                <button
+                  type="button"
+                  className="mq-display-menu-item"
+                  onClick={() => clockToggle.onToggle()}
+                  style={{
+                    display: "flex", alignItems: "center", gap: 6,
+                    width: "100%", textAlign: "left",
+                    border: "none", background: "transparent", cursor: "pointer",
+                    padding: "6px 8px", borderRadius: 8,
+                    color: tokens.text, fontSize: 12.5,
+                    fontWeight: clockToggle.enabled ? 700 : 400,
+                  }}
+                >
+                  <span style={{ width: 14, textAlign: "center", flexShrink: 0 }}>
+                    {clockToggle.enabled ? "✓" : ""}
+                  </span>
+                  時刻表示
                 </button>
                 <div style={{ height: 1, background: `rgba(${tokens.ink},0.14)`, margin: "4px 8px 6px" }}/>
               </>

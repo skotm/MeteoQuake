@@ -8,7 +8,9 @@
 // 共有エンジンから全ウィンドウへブロードキャストされるため、ウィンドウが
 // 増えても配信元への取得回数は増えない。
 
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Glass } from "./glass";
 import { EewDetailFloatingCard } from "./eewUi";
 import { ShakeEventCard } from "./mapOverlayUi";
 import { isValidDisplayType, displayTypeChipLabel } from "./displayTypes";
@@ -119,4 +121,29 @@ export async function emitSharedDetection(payload) {
 export async function listenSharedDetection(handler) {
   const { listen } = await import("@tauri-apps/api/event");
   return listen(SHARED_DETECTION_EVENT, (event) => handler(event.payload));
+}
+
+
+/** サブウィンドウの時刻表示 (初期値オン、左クリックメニューで切替)。 */
+export function SubWindowClock({ dataTimeMs }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, []);
+  const fmt = (ms) => new Date(ms).toLocaleTimeString("ja-JP", { hour12: false });
+  return (
+    <div style={{ position: "fixed", top: 12, left: 12, zIndex: 45, pointerEvents: "none" }}>
+      <Glass radius={14} style={{ padding: "8px 14px" }}>
+        <div style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: "tabular-nums", lineHeight: 1.1 }}>
+          {fmt(now)}
+        </div>
+        {dataTimeMs != null && (
+          <div style={{ fontSize: 11, opacity: 0.65, fontVariantNumeric: "tabular-nums" }}>
+            データ {fmt(dataTimeMs)}
+          </div>
+        )}
+      </Glass>
+    </div>
+  );
 }
