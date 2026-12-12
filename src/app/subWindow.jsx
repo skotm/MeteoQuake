@@ -12,7 +12,7 @@
 // 共有エンジンから全ウィンドウへブロードキャストされるため、ウィンドウが
 // 増えても配信元への取得回数は増えない。
 
-import { useContext, useEffect } from "react";
+import { useContext, useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { ThemeContext } from "./theme";
 import { Glass, PressableButton } from "./glass";
@@ -119,6 +119,15 @@ export function EventCardWindow({ eews, shakeEvents, shakeEventCardsEnabled = tr
     ? (shakeEvents || []).filter((e) => e.confirmed)
     : [];
   const active = activeEews.length > 0 || confirmedShakes.length > 0;
+  // 開いた直後・モード切替直後はプレビュー説明を8秒表示してから隠れる。
+  // 不可視で開くと、閉じる/切替のUIに触れず操作不能になるため。
+  const [preview, setPreview] = useState(true);
+  useEffect(() => {
+    setPreview(true);
+    const id = setTimeout(() => setPreview(false), 8000);
+    return () => clearTimeout(id);
+  }, [mode]);
+  const visible = active || preview;
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -126,16 +135,16 @@ export function EventCardWindow({ eews, shakeEvents, shakeEventCardsEnabled = tr
     currentWindow()
       .then(async (w) => {
         if (cancelled) return;
-        if (active) {
+        if (visible) {
           await w.show();
-          await w.setFocus().catch(() => {});
+          if (active) await w.setFocus().catch(() => {});
         } else {
           await w.hide();
         }
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [active]);
+  }, [visible, active]);
 
   return (
     <div
@@ -146,6 +155,17 @@ export function EventCardWindow({ eews, shakeEvents, shakeEventCardsEnabled = tr
       }}
     >
       <SubWindowHeader mode={mode} onChangeMode={onChangeMode} />
+      {!active && (
+        <Glass radius={16} style={{ margin: "6px 8px", padding: "14px 16px" }}>
+          <div style={{ fontSize: 14, fontWeight: 800, color: tokens.text, marginBottom: 6 }}>
+            イベント時のみ表示
+          </div>
+          <div style={{ fontSize: 12.5, lineHeight: 1.7, color: tokens.textSecondary }}>
+            EEW発表時・地震検知時に、ここにカードを表示します。
+            この説明は数秒で隠れます。閉じる／モード切替は上のバーからできます。
+          </div>
+        </Glass>
+      )}
       {activeEews.map((eew) => (
         <EewDetailFloatingCard key={eew.eventId} eew={eew} />
       ))}

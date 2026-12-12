@@ -248,8 +248,9 @@ fn sub_window_config(mode: &str) -> Option<(f64, f64, bool, bool, bool)> {
         "float-always" => Some((560.0, 420.0, true, false, true)),
         // フローティング画面右端: 右端に寄せて表示 (ドッキングではない)
         "float-right" => Some((560.0, 640.0, true, false, true)),
-        // フローティングイベント時のみ: 普段は隠し、EEW/検知カードだけ出す
-        "float-event" => Some((440.0, 320.0, true, false, false)),
+        // フローティングイベント時のみ: 最初はプレビュー説明を表示し、
+        // フロント側が数秒後に隠す (不可視で開くと閉じる手段が無くなるため)
+        "float-event" => Some((440.0, 320.0, true, false, true)),
         _ => None,
     }
 }
@@ -349,8 +350,6 @@ fn set_sub_window_mode(
         window.show().map_err(|e| e.to_string())?;
         let _ = window.set_focus();
     } else {
-        // イベント時のみモードへ切り替えた直後は隠す
-        // (イベント中ならフロント側のeffectがすぐ表示し直す)
         window.hide().map_err(|e| e.to_string())?;
     }
     diag_write(&format!(
