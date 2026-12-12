@@ -585,6 +585,36 @@ export function RealtimeDataTimeBadge({ dataTime }) {
   );
 }
 
+// 表示種別バッジ(Windows版)。時刻バッジ(RealtimeDataTimeBadge)と
+// 同じガラスピル形式に揃える。
+export function DisplayTypeBadge({ label }) {
+  const { tokens } = useContext(ThemeContext);
+  return (
+    <Glass
+      radius={999}
+      style={{
+        padding: "0 14px",
+        display: "inline-flex",
+        alignItems: "center",
+      }}
+    >
+      <span
+        style={{
+          position: "relative",
+          zIndex: 1,
+          fontSize: 11,
+          fontWeight: 700,
+          color: `rgba(${tokens.ink},0.85)`,
+          whiteSpace: "nowrap",
+          pointerEvents: "none",
+        }}
+      >
+        {label}
+      </span>
+    </Glass>
+  );
+}
+
 export function BackToListButton({ onClick, label = "地震一覧に戻る" }) {
   const { tokens } = useContext(ThemeContext);
   // ナビ行のガラスハイライトと同じ、"押し込むとガラスが少し膨らむ"演出。

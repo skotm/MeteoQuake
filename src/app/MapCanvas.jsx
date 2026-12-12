@@ -4109,24 +4109,6 @@ export function MapCanvas({
         </div>
       )}
 
-      {/* 表示種別チップ(Windows版で jma_s 以外を表示中の時だけ)。
-          何を表示しているか分かるよう左下に小さく出す。 */}
-      {displayMenuEnabled && showRealtimeMapLayers && displayType !== "jma_s" && (
-        <div style={{
-          position: "absolute",
-          left: panelHidden ? 12 : (isWide ? 484 : 12),
-          bottom: panelHidden ? 28 : (isWide ? 28 : 132),
-          zIndex: 15,
-          padding: "4px 10px", borderRadius: 999,
-          background: mode === "dark" ? "rgba(28,28,30,0.85)" : "rgba(255,255,255,0.9)",
-          boxShadow: "0 1px 6px rgba(0,0,0,0.3)",
-          color: tokens.text, fontSize: 11.5, fontWeight: 600,
-          pointerEvents: "none",
-        }}>
-          {displayTypeChipLabel(displayType)}
-        </div>
-      )}
-
       {/* 表示種別メニュー(Windows版)。地図左クリックでカーソル近くに出る。
           背景クリック/Esc/選択で閉じる。 */}
       {displayMenu && (

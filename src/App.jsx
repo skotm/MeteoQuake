@@ -61,7 +61,7 @@ import { findEpicenterNameByPoint, findNearestTsunamiArea, findPrefectureNameByP
 import { GlobalStyles } from "./app/globalStyles";
 import { ConsentGate } from "./app/ConsentGate";
 import { MapCanvas } from "./app/MapCanvas";
-import { LongPeriodLegend, QuakeIntensityLegend, RealtimeIntensityThresholdBar, TsunamiGradeLegend } from "./app/mapOverlayUi";
+import { DisplayTypeBadge, LongPeriodLegend, QuakeIntensityLegend, RealtimeIntensityThresholdBar, TsunamiGradeLegend } from "./app/mapOverlayUi";
 import { CORNER_TAB_ATTACHED_RADIUS, CORNER_TAB_RIM_CLIP_WIDE, CORNER_TAB_STACK_HEIGHT, CornerTabButtons, CornerTabFillet, SideNavRail, WIDE_PANEL_RADIUS_ATTACHED, WIDE_RAIL_WIDTH, widePanelRimClip } from "./app/navUi";
 import { NowcastColorSchemeContext, loadStoredNowcastColorScheme, saveNowcastColorScheme } from "./app/weather/nowcast";
 import { NowcastLegend, PrecipLegend, RiskLegend, RiverLegend, WarningLegend, WdistLegend } from "./app/weatherLegends";
@@ -4211,6 +4211,11 @@ export default function App() {
               </Glass>
             )}
 
+            {isTauri() && showRealtimeMapLayers && displayType !== "jma_s" && (
+              <div style={{ marginBottom: -4 }}>
+                <DisplayTypeBadge label={displayTypeChipLabel(displayType)}/>
+              </div>
+            )}
             {SUB_WINDOW && showSubClock && (
               <div style={{ marginBottom: -4 }}>
                 <SubWindowClock dataTime={realtimeDataTimeForMap}/>
