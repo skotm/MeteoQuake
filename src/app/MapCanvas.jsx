@@ -138,6 +138,8 @@ export function MapCanvas({
   displayColors = null,
   onDisplayTypeChange,
   displayMenuEnabled = false,
+  onOpenSubWindow,
+  sharedAnalysis = null,
   realtimeIntensityThreshold = SHINDO_MIN_INTENSITY,
   realtimeRisingEnabled = false,
   // リプレイ再生中のみ意味を持つ設定。呼び出し側(App)で
@@ -2374,6 +2376,15 @@ export function MapCanvas({
       }
     };
     // 【リプレイの速度依存バグ対策】エンジンへ渡す時刻は、リプレイ中はデータ時刻(上のengineNow)。
+    if (sharedAnalysis) {
+      // サブウィンドウ: 検知・推定はメインで実行済みの結果をそのまま描く
+      applyAnalysis({
+        shakeEvents: sharedAnalysis.shakeEvents || [],
+        estimates: sharedAnalysis.estimates || null,
+        grid: null,
+      });
+      return;
+    }
     analysisRef.current.tick({
       values: realtimeValues,
       now: engineNow,
@@ -2384,7 +2395,7 @@ export function MapCanvas({
       epicenterEstimationEnabled,
       estimationMagnitudeMax: epicenterMagnitudeUnlimited ? MAGNITUDE_MAX_UNLIMITED : null,
     }, applyAnalysis);
-  }, [realtimeStations, realtimeValues, displayType, displayColors, status, showRealtimeMapLayers, realtimeIntensityThreshold, realtimeRisingEnabled, replayJmaColorEnabled, shakeDetectionEnabled, epicenterEstimationEnabled, epicenterMagnitudeUnlimited, gridDetectionEnabled, detectedOutlineEnabled, gridCellsVisible, showLowConfidenceEstimates, realtimeSourceMode, replayActive, replayDataTimeMs, isWide, cameraSettings]);
+  }, [realtimeStations, realtimeValues, displayType, displayColors, status, showRealtimeMapLayers, realtimeIntensityThreshold, realtimeRisingEnabled, replayJmaColorEnabled, shakeDetectionEnabled, epicenterEstimationEnabled, epicenterMagnitudeUnlimited, gridDetectionEnabled, detectedOutlineEnabled, gridCellsVisible, showLowConfidenceEstimates, realtimeSourceMode, replayActive, replayDataTimeMs, isWide, cameraSettings, sharedAnalysis]);
 
   // 緊急地震速報: P波・S波の伝播円と震源マーカーをリアルタイムに更新する。
   // eews自体は1秒間隔のstate更新(App側の生存タイマー)にしか追従しないため、
@@ -4099,6 +4110,28 @@ export function MapCanvas({
             boxShadow: "0 4px 20px rgba(0,0,0,0.4)",
             color: tokens.text, fontSize: 12.5,
           }}>
+            {onOpenSubWindow && (
+              <>
+                <button
+                  type="button"
+                  className="mq-display-menu-item"
+                  onClick={() => {
+                    onOpenSubWindow();
+                    setDisplayMenu(null);
+                  }}
+                  style={{
+                    display: "flex", alignItems: "center", gap: 6,
+                    width: "100%", textAlign: "left",
+                    border: "none", background: "transparent", cursor: "pointer",
+                    padding: "6px 8px", borderRadius: 8,
+                    color: tokens.text, fontSize: 12.5, fontWeight: 700,
+                  }}
+                >
+                  別ウィンドウを開く
+                </button>
+                <div style={{ height: 1, background: `rgba(${tokens.ink},0.14)`, margin: "4px 8px 6px" }}/>
+              </>
+            )}
             <div style={{
               display: "flex", alignItems: "center", justifyContent: "space-between",
               padding: "2px 8px 8px",

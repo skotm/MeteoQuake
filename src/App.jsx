@@ -2,7 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } fr
 import { isTauri } from "@tauri-apps/api/core";
 import { useRealtimeStream } from "./useRealtimeStream";
 import { loadStoredDisplayType, saveDisplayType } from "./app/displayTypes";
-import { SUB_WINDOW_MODES, parseSubWindowParams, openSubWindow, changeSubWindowMode, SubWindowHeader, EventCardWindow } from "./app/subWindow";
+import { parseSubWindowParams, openSubWindow, SubWindowEventCards, serializeSharedDetection, deserializeSharedDetection, emitSharedDetection, listenSharedDetection } from "./app/subWindow";
 import { displayTypeChipLabel } from "./app/displayTypes";
 
 // サブウィンドウ(地震タブ単体表示)として起動されたかどうか。
@@ -178,26 +178,11 @@ export default function App() {
       .catch(() => {});
   }, [displayType]);
 
-  // サブウィンドウの表示モード (通常/フローティング3種)。切替はRust側で
-  // ウィンドウのサイズ・位置・最前面・枠を変える。
-  const [subWindowMode, setSubWindowMode] = useState(SUB_WINDOW?.mode ?? "normal");
+  // 「別ウィンドウを開く」(地図左クリックメニューの最上部、Windows版メインのみ)
   const [subWindowError, setSubWindowError] = useState(null);
-  function handleChangeSubWindowMode(nextMode) {
-    const prevMode = subWindowMode;
-    setSubWindowMode(nextMode);
+  function handleOpenSubWindow() {
     setSubWindowError(null);
-    changeSubWindowMode(nextMode).catch((e) => {
-      // 失敗したら表示上のモードを実際の窓の形に戻して知らせる
-      setSubWindowMode(prevMode);
-      setSubWindowError(`モード切替に失敗: ${e}`);
-    });
-  }
-  // メインウィンドウの「別ウィンドウで開く」メニュー
-  const [subWindowMenuOpen, setSubWindowMenuOpen] = useState(false);
-  function handleOpenSubWindow(mode) {
-    setSubWindowMenuOpen(false);
-    setSubWindowError(null);
-    openSubWindow(mode, displayType).catch((e) => setSubWindowError(String(e)));
+    openSubWindow(displayType).catch((e) => setSubWindowError(String(e)));
   }
 
   // リプレイファイル(バックフィルサーバーで生成した過去データ)の再生。
@@ -1302,6 +1287,44 @@ export default function App() {
     simInfoSuppressedRef.current.clear();
     setSimInfoCards([]);
   }
+  // 検知・検知テストの共有: メインは結果を配信し、サブは受け取って表示する
+  const sharedDetectionRef = useRef("");
+  useEffect(() => {
+    if (SUB_WINDOW || !isTauri()) return undefined;
+    const id = setTimeout(() => {
+      const payload = serializeSharedDetection({
+        shakeEvents, epicenterEstimates, shakeTests, testEews, simInfoCards,
+      });
+      const signature = JSON.stringify(payload);
+      if (signature === sharedDetectionRef.current) return;
+      sharedDetectionRef.current = signature;
+      emitSharedDetection(payload).catch(() => {});
+    }, 200);
+    return () => clearTimeout(id);
+  }, [shakeEvents, epicenterEstimates, shakeTests, testEews, simInfoCards]);
+  useEffect(() => {
+    if (!SUB_WINDOW || !isTauri()) return undefined;
+    let unlisten = null;
+    let cancelled = false;
+    listenSharedDetection((payload) => {
+      const shared = deserializeSharedDetection(payload);
+      setShakeEvents(shared.shakeEvents || []);
+      setEpicenterEstimates(shared.epicenterEstimates || new Map());
+      setShakeTests(shared.shakeTests || []);
+      setTestEews(shared.testEews || []);
+      setSimInfoCards(shared.simInfoCards || []);
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    }).catch(() => {});
+    return () => { cancelled = true; unlisten?.(); };
+  }, []);
+  // サブの地図解析は自前で回さず、メインの検知・推定結果をそのまま描く
+  const sharedAnalysis = useMemo(
+    () => (SUB_WINDOW ? { shakeEvents, estimates: epicenterEstimates } : null),
+    [shakeEvents, epicenterEstimates]
+  );
+
   const [shakeTestEewNotice, setShakeTestEewNotice] = useState(null);
   const shakeTestsRef = useRef([]);
   // 連動シミュレーションの判定に使う地域データ(細分区域・都道府県=陸域判定・震央地名)。初回だけ読み込んで保持する。
@@ -1528,6 +1551,7 @@ export default function App() {
   useEffect(() => {
     const tracked = simEewTrackRef.current;
     const levels = simLevelRef.current;
+    if (SUB_WINDOW) return; // 検知・推定・連動判定はメインで1回だけ実行し、結果を共有する
     if (!hasLinkedShakeTest) { tracked.clear(); levels.clear(); clearSimInfo(); return; }
     // 地域データは初回だけ読み込む。読み込みが終わるまでは判定せず、次の解析(1秒ごと)で判定する。
     const geo = simGeoRef.current;
@@ -3634,33 +3658,6 @@ export default function App() {
     setTideStationSelectSignal(n => n + 1);
   }
 
-  // フローティング「イベント時のみ」: 普段はウィンドウを隠し、EEW/検知の
-  // カードだけを表示する (消える条件は既存カードと同じ)。
-  if (SUB_WINDOW && subWindowMode === "float-event") {
-    return (
-      <ThemeContext.Provider value={themeContextValue}>
-      <GlassOpaqueContext.Provider value={glassOpaqueContextValue}>
-      <QuakeColorSchemeContext.Provider value={quakeColorScheme}>
-      <LongPeriodContext.Provider value={longPeriodCtxValue}>
-      <NowcastColorSchemeContext.Provider value={nowcastColorScheme}>
-        <GlobalStyles tokens={themeContextValue.tokens}/>
-        <Filters/>
-        <EventCardWindow
-          eews={effectiveEews}
-          shakeEvents={shakeEvents}
-          shakeEventCardsEnabled={shakeEventCardsEnabled}
-          mode={subWindowMode}
-          onChangeMode={handleChangeSubWindowMode}
-          error={subWindowError}
-        />
-      </NowcastColorSchemeContext.Provider>
-      </LongPeriodContext.Provider>
-      </QuakeColorSchemeContext.Provider>
-      </GlassOpaqueContext.Provider>
-      </ThemeContext.Provider>
-    );
-  }
-
   return (
     <ThemeContext.Provider value={themeContextValue}>
     <GlassOpaqueContext.Provider value={glassOpaqueContextValue}>
@@ -3670,53 +3667,24 @@ export default function App() {
       <GlobalStyles tokens={themeContextValue.tokens}/>
       <Filters/>
 
-      {/* サブウィンドウの操作バー (モード切替・閉じる・ドラッグ) */}
+      {/* サブウィンドウ: 通常時は地図のみ。EEW/検知時だけカードを
+          フローティングの一部として表示する */}
       {SUB_WINDOW && (
-        <SubWindowHeader mode={subWindowMode} onChangeMode={handleChangeSubWindowMode} error={subWindowError}/>
+        <SubWindowEventCards
+          eews={effectiveEews}
+          shakeEvents={shakeEvents}
+          shakeEventCardsEnabled={shakeEventCardsEnabled}
+        />
       )}
 
-      {/* メインウィンドウ: 地震タブを別ウィンドウで開くボタンとメニュー (Windows版のみ) */}
-      {!SUB_WINDOW && isTauri() && (
-        <div style={{ position: "fixed", top: 10, right: 10, zIndex: 90, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
-          <Glass radius={999}>
-            <PressableButton
-              type="button"
-              onClick={() => setSubWindowMenuOpen((v) => !v)}
-              style={{
-                border: "none", cursor: "pointer", borderRadius: 999, background: "transparent",
-                padding: "6px 12px", fontSize: 11.5, fontWeight: 700,
-                color: themeContextValue.tokens.textSecondary, whiteSpace: "nowrap",
-              }}
-            >
-              別ウィンドウ
-            </PressableButton>
+      {/* 別ウィンドウを開けなかった時のエラー表示 (メインのみ) */}
+      {!SUB_WINDOW && subWindowError && (
+        <div style={{ position: "fixed", top: 10, right: 10, zIndex: 90 }}>
+          <Glass radius={12} style={{ padding: "8px 12px", maxWidth: 320 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: themeContextValue.tokens.text }}>
+              {subWindowError}
+            </span>
           </Glass>
-          {subWindowMenuOpen && (
-            <Glass radius={16} style={{ padding: 6, minWidth: 230 }}>
-              {SUB_WINDOW_MODES.map((m) => (
-                <PressableButton
-                  key={m.id}
-                  type="button"
-                  onClick={() => handleOpenSubWindow(m.id)}
-                  style={{
-                    display: "block", width: "100%", textAlign: "left",
-                    border: "none", cursor: "pointer", borderRadius: 10, background: "transparent",
-                    padding: "8px 10px", fontSize: 12.5, fontWeight: 600,
-                    color: themeContextValue.tokens.text,
-                  }}
-                >
-                  {m.label}
-                </PressableButton>
-              ))}
-            </Glass>
-          )}
-          {subWindowError && (
-            <Glass radius={12} style={{ padding: "8px 12px", maxWidth: 280 }}>
-              <span style={{ fontSize: 12, fontWeight: 600, color: themeContextValue.tokens.text }}>
-                {subWindowError}
-              </span>
-            </Glass>
-          )}
         </div>
       )}
 
@@ -3839,6 +3807,7 @@ export default function App() {
           displayColors={realtimeStream.displayColors}
           onDisplayTypeChange={handleDisplayTypeChange}
           displayMenuEnabled={isTauri()}
+          onOpenSubWindow={!SUB_WINDOW && isTauri() ? handleOpenSubWindow : undefined}
           realtimeIntensityThreshold={realtimeIntensityThreshold}
           realtimeRisingEnabled={realtimeRisingEnabled}
           replayJmaColorEnabled={replayPlayer.loaded && replayJmaColorEnabled}
@@ -3850,14 +3819,15 @@ export default function App() {
           shakeDetectionEnabled={shakeDetectionEnabled}
           weakArrayDetectionEnabled={weakArrayDetectionEnabled}
           cameraSettings={mapCameraSettings}
-          onShakeEventsChange={setShakeEvents}
+          onShakeEventsChange={SUB_WINDOW ? undefined : setShakeEvents}
+          sharedAnalysis={sharedAnalysis}
           epicenterEstimationEnabled={epicenterEstimationEnabled}
           epicenterMagnitudeUnlimited={hasLinkedShakeTest}
           gridDetectionEnabled={shakeDetectionEnabled && gridDetectionEnabled}
           gridCellsVisible={gridCellsVisible}
           detectedOutlineEnabled={detectedOutlineEnabled}
           showLowConfidenceEstimates={showLowConfidenceEstimates}
-          onEpicenterEstimateChange={setEpicenterEstimates}
+          onEpicenterEstimateChange={SUB_WINDOW ? undefined : setEpicenterEstimates}
           shakeTestTrueEpicenters={shakeTestTrueEpicenters}
           hideEstimateWaveCircles={hasLinkedShakeTest}
           includeOceanBottomStations={hasLinkedShakeTest}
@@ -4265,7 +4235,7 @@ export default function App() {
         >
           <span className="app-version-mark" style={{ color: `rgba(${themeContextValue.tokens.ink},0.32)` }}>v{APP_VERSION}</span>
         </div>
-        <div style={isWide ? {
+        {!SUB_WINDOW && (<div style={isWide ? {
           position: "fixed",
           left: 12, top: 16, bottom: 16,
           zIndex: 40,
@@ -4284,10 +4254,7 @@ export default function App() {
                   <div style={{ display: "flex", alignItems: "stretch", height: "100%" }}>
                     {tabPlacement !== "corner" && !SUB_WINDOW && (
                       <>
-                        <div
-                          style={{ width: WIDE_RAIL_WIDTH, flexShrink: 0, position: "relative" }}
-                          onContextMenu={isTauri() ? (e) => { e.preventDefault(); setSubWindowMenuOpen(true); } : undefined}
-                        >
+                        <div style={{ width: WIDE_RAIL_WIDTH, flexShrink: 0, position: "relative" }}>
                           <SideNavRail active={activeNav} onNav={handleNavTap} uiScale={wideUIScale}/>
                         </div>
                         <div style={{ width: 1, alignSelf: "stretch", background: `rgba(${tokens.ink},0.14)` }}/>
@@ -4669,7 +4636,7 @@ export default function App() {
               mapSelectSignal={mapSelectSignal}
             />
           )}
-        </div>
+        </div>)}
 
       </div>
 
