@@ -275,8 +275,11 @@ fn sub_window_position(
 
 /// 地震タブのサブウィンドウを開く (要件書§10.13)。
 /// フロントは同一バンドルを単体表示モード (クエリ mqWindow=sub) で起動する。
+///
+/// 必ず async コマンドにすること: Tauri 公式ドキュメントの既知問題で、
+/// Windows では同期コマンドからウィンドウを生成するとデッドロックする。
 #[tauri::command]
-fn open_sub_window(
+async fn open_sub_window(
     app: tauri::AppHandle,
     state: tauri::State<'_, RealtimeState>,
     mode: String,
