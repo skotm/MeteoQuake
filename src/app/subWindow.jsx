@@ -8,11 +8,10 @@
 // 共有エンジンから全ウィンドウへブロードキャストされるため、ウィンドウが
 // 増えても配信元への取得回数は増えない。
 
-import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Glass } from "./glass";
 import { EewDetailFloatingCard } from "./eewUi";
-import { ShakeEventCard } from "./mapOverlayUi";
+import { ShakeEventCard, RealtimeDataTimeBadge } from "./mapOverlayUi";
+import { Glass } from "./glass";
 import { isValidDisplayType, displayTypeChipLabel } from "./displayTypes";
 
 /** URLクエリからサブウィンドウ指定を読む。メインウィンドウでは null。 */
@@ -44,15 +43,23 @@ export function SubWindowEventCards({ eews, shakeEvents, shakeEventCardsEnabled 
   if (activeEews.length === 0 && confirmedShakes.length === 0) return null;
   return (
     <div
+      // 自動ズーム(mapFocus)がカードに隠れる範囲を実測するための目印
+      data-floating-panel="sub-event"
       style={{
         position: "fixed", left: 12, bottom: 12, zIndex: 45,
-        width: "min(420px, calc(100vw - 24px))",
+        width: "min(460px, calc(100vw - 24px))",
         display: "flex", flexDirection: "column",
       }}
     >
-      {activeEews.map((eew) => (
-        <EewDetailFloatingCard key={eew.eventId} eew={eew} />
-      ))}
+      {/* EEWカード本体は囲みなし(メインではドックのガラスの中)なので、
+          サブではここでガラスパネルに包む */}
+      {activeEews.length > 0 && (
+        <Glass radius={24} style={{ padding: "10px 0 6px", marginBottom: 8 }}>
+          {activeEews.map((eew) => (
+            <EewDetailFloatingCard key={eew.eventId} eew={eew} />
+          ))}
+        </Glass>
+      )}
       {confirmedShakes.map((e) => (
         <ShakeEventCard key={e.id} event={e} />
       ))}
@@ -123,27 +130,12 @@ export async function listenSharedDetection(handler) {
   return listen(SHARED_DETECTION_EVENT, (event) => handler(event.payload));
 }
 
-
-/** サブウィンドウの時刻表示 (初期値オン、左クリックメニューで切替)。 */
-export function SubWindowClock({ dataTimeMs }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(id);
-  }, []);
-  const fmt = (ms) => new Date(ms).toLocaleTimeString("ja-JP", { hour12: false });
+/** サブウィンドウの時刻表示。メインウィンドウと同じバッジを使う。 */
+export function SubWindowClock({ dataTime }) {
+  if (!dataTime) return null;
   return (
-    <div style={{ position: "fixed", top: 12, left: 12, zIndex: 45, pointerEvents: "none" }}>
-      <Glass radius={14} style={{ padding: "8px 14px" }}>
-        <div style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: "tabular-nums", lineHeight: 1.1 }}>
-          {fmt(now)}
-        </div>
-        {dataTimeMs != null && (
-          <div style={{ fontSize: 11, opacity: 0.65, fontVariantNumeric: "tabular-nums" }}>
-            データ {fmt(dataTimeMs)}
-          </div>
-        )}
-      </Glass>
+    <div style={{ position: "fixed", right: 16, bottom: 76, zIndex: 45, pointerEvents: "none" }}>
+      <RealtimeDataTimeBadge dataTime={dataTime} />
     </div>
   );
 }

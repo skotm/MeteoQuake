@@ -181,6 +181,7 @@ export default function App() {
   // 「別ウィンドウを開く」(地図左クリックメニューの最上部、Windows版メインのみ)
   const [subWindowError, setSubWindowError] = useState(null);
   const [showSubClock, setShowSubClock] = useState(true);
+  const [subSettingsOpen, setSubSettingsOpen] = useState(false);
   function handleOpenSubWindow() {
     setSubWindowError(null);
     openSubWindow(displayType).catch((e) => setSubWindowError(String(e)));
@@ -218,7 +219,7 @@ export default function App() {
   const NAV_TRANSITION_MS = 480;
   const navTapStateRef = useRef({ rawTime: 0, logicalTapTime: 0 });
   function handleNavTap(id) {
-    if (SUB_WINDOW && id !== "quake") return;
+    if (SUB_WINDOW && id !== "quake" && id !== "settings") return;
     if (id !== activeNav) {
       setActiveNav(id);
       return;
@@ -3671,7 +3672,7 @@ export default function App() {
       {/* サブウィンドウ: 通常時は地図のみ。EEW/検知時だけカードを
           フローティングの一部として表示する */}
       {SUB_WINDOW && showSubClock && (
-        <SubWindowClock dataTimeMs={realtimeDataTimeForMap?.getTime?.() ?? realtimeDataTimeForMap ?? null}/>
+        <SubWindowClock dataTime={realtimeDataTimeForMap}/>
       )}
       {SUB_WINDOW && (
         <SubWindowEventCards
@@ -3825,8 +3826,17 @@ export default function App() {
           cameraSettings={mapCameraSettings}
           onShakeEventsChange={SUB_WINDOW ? undefined : setShakeEvents}
           sharedAnalysis={sharedAnalysis}
-          panelHidden={!!SUB_WINDOW}
+          panelHidden={!!SUB_WINDOW && !subSettingsOpen}
+          lightweight={!!SUB_WINDOW}
           clockToggle={SUB_WINDOW ? { enabled: showSubClock, onToggle: () => setShowSubClock((v) => !v) } : null}
+          settingsToggle={SUB_WINDOW ? {
+            enabled: subSettingsOpen,
+            onToggle: () => {
+              const next = !subSettingsOpen;
+              setSubSettingsOpen(next);
+              setActiveNav(next ? "settings" : "quake");
+            },
+          } : null}
           epicenterEstimationEnabled={epicenterEstimationEnabled}
           epicenterMagnitudeUnlimited={hasLinkedShakeTest}
           gridDetectionEnabled={shakeDetectionEnabled && gridDetectionEnabled}
@@ -4241,7 +4251,7 @@ export default function App() {
         >
           <span className="app-version-mark" style={{ color: `rgba(${themeContextValue.tokens.ink},0.32)` }}>v{APP_VERSION}</span>
         </div>
-        {!SUB_WINDOW && (<div style={isWide ? {
+        {(!SUB_WINDOW || subSettingsOpen) && (<div style={isWide ? {
           position: "fixed",
           left: 12, top: 16, bottom: 16,
           zIndex: 40,

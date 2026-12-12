@@ -142,6 +142,8 @@ export function MapCanvas({
   sharedAnalysis = null,
   panelHidden = false,
   clockToggle = null,
+  settingsToggle = null,
+  lightweight = false,
   realtimeIntensityThreshold = SHINDO_MIN_INTENSITY,
   realtimeRisingEnabled = false,
   // リプレイ再生中のみ意味を持つ設定。呼び出し側(App)で
@@ -219,6 +221,8 @@ export function MapCanvas({
   // メニュー内の地表/地中トグル。開くたびに現在の表示種別から初期化する。
   const [displayMenuSurface, setDisplayMenuSurface] = useState("s");
   const displayMenuEnabledRef = useRef(displayMenuEnabled);
+  const lightweightRef = useRef(lightweight);
+  lightweightRef.current = lightweight;
   const panelHiddenRef = useRef(panelHidden);
   panelHiddenRef.current = panelHidden;
   displayMenuEnabledRef.current = displayMenuEnabled;
@@ -347,6 +351,13 @@ export function MapCanvas({
             zoom: 4.5,
             maxZoom: maxZoomRef.current,
             pitch: 0,
+            // 軽量化: タイルキャッシュ上限と描画解像度を絞る。
+            // サブウィンドウは窓ごとに地図を持つため特に絞る。
+            maxTileCacheSize: lightweightRef.current ? 40 : 100,
+            pixelRatio: lightweightRef.current
+              ? Math.min(window.devicePixelRatio || 1, 1.25)
+              : undefined,
+            fadeDuration: lightweightRef.current ? 0 : undefined,
             attributionControl: false,
             // ナビゲーション操作はLiquid Glassの自前ボタンで行うため
             // 標準コントロールはあえて追加しない
@@ -4143,6 +4154,29 @@ export function MapCanvas({
                   }}
                 >
                   別ウィンドウを開く
+                </button>
+                <div style={{ height: 1, background: `rgba(${tokens.ink},0.14)`, margin: "4px 8px 6px" }}/>
+              </>
+            )}
+            {settingsToggle && (
+              <>
+                <button
+                  type="button"
+                  className="mq-display-menu-item"
+                  onClick={() => { settingsToggle.onToggle(); setDisplayMenu(null); }}
+                  style={{
+                    display: "flex", alignItems: "center", gap: 6,
+                    width: "100%", textAlign: "left",
+                    border: "none", background: "transparent", cursor: "pointer",
+                    padding: "6px 8px", borderRadius: 8,
+                    color: tokens.text, fontSize: 12.5,
+                    fontWeight: settingsToggle.enabled ? 700 : 400,
+                  }}
+                >
+                  <span style={{ width: 14, textAlign: "center", flexShrink: 0 }}>
+                    {settingsToggle.enabled ? "✓" : ""}
+                  </span>
+                  設定
                 </button>
                 <div style={{ height: 1, background: `rgba(${tokens.ink},0.14)`, margin: "4px 8px 6px" }}/>
               </>
