@@ -3671,9 +3671,6 @@ export default function App() {
 
       {/* サブウィンドウ: 通常時は地図のみ。EEW/検知時だけカードを
           フローティングの一部として表示する */}
-      {SUB_WINDOW && showSubClock && (
-        <SubWindowClock dataTime={realtimeDataTimeForMap}/>
-      )}
       {SUB_WINDOW && (
         <SubWindowEventCards
           eews={effectiveEews}
@@ -3991,7 +3988,7 @@ export default function App() {
             正しい位置に表示できる。表示条件はバー単独の場合
             (showRealtimeMapLayers)とバナー単独の場合(pick中)の両方をORで
             まとめてコンテナごと出し分けている。 */}
-        {(showRealtimeMapLayers || tsunamiAreaPickActive || eewEpicenterPickActive || quakeLpPickActive || shakeTestEpicenterPickActive || hasLinkedShakeTest) && (
+        {(showRealtimeMapLayers || tsunamiAreaPickActive || eewEpicenterPickActive || quakeLpPickActive || shakeTestEpicenterPickActive || hasLinkedShakeTest || (SUB_WINDOW && showSubClock)) && (
           <div style={isWide ? {
             position: "absolute",
             right: 16,
@@ -4214,6 +4211,11 @@ export default function App() {
               </Glass>
             )}
 
+            {SUB_WINDOW && showSubClock && (
+              <div style={{ marginBottom: -4 }}>
+                <SubWindowClock dataTime={realtimeDataTimeForMap}/>
+              </div>
+            )}
             {showRealtimeMapLayers && (
               <RealtimeIntensityThresholdBar
                 threshold={realtimeIntensityThreshold}

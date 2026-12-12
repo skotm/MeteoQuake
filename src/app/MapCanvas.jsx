@@ -1180,6 +1180,14 @@ export function MapCanvas({
           // MapLibreがこのイベントを発火する。lastEpicenterEstimatesRefから
           // 該当イベントの最新の推定を取り出し、その場で登録し直す。
           map.on("styleimagemissing", (e) => {
+            // Windows版(WebView2)で地震情報を開くと観測点・震源マーカーが
+            // 一瞬出て消える不具合への対策。アイコン画像が失われていたら
+            // その場で焼き直して再登録する(通常は発火しない)。
+            if (e.id.startsWith("station-icon-") || e.id.startsWith("area-icon-")) {
+              registerStationIcons(map, colorSchemeRef.current);
+              registerAreaIcons(map, colorSchemeRef.current);
+              return;
+            }
             const m = /^epicenter-label-(.+)$/.exec(e.id);
             if (!m) return;
             const eventId = m[1];

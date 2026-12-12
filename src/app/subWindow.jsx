@@ -133,9 +133,6 @@ export async function listenSharedDetection(handler) {
 /** サブウィンドウの時刻表示。メインウィンドウと同じバッジを使う。 */
 export function SubWindowClock({ dataTime }) {
   if (!dataTime) return null;
-  return (
-    <div style={{ position: "fixed", right: 16, bottom: 76, zIndex: 45, pointerEvents: "none" }}>
-      <RealtimeDataTimeBadge dataTime={dataTime} />
-    </div>
-  );
+  // 凡例バーと同じコンテナに入れて、画面サイズでバーが移動しても追従する
+  return <RealtimeDataTimeBadge dataTime={dataTime} />;
 }
