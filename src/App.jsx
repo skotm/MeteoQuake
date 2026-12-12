@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { useRealtimeStream } from "./useRealtimeStream";
 import { loadStoredDisplayType, saveDisplayType } from "./app/displayTypes";
 import { SUB_WINDOW_MODES, parseSubWindowParams, openSubWindow, changeSubWindowMode, SubWindowHeader, EventCardWindow } from "./app/subWindow";
+import { displayTypeChipLabel } from "./app/displayTypes";
 
 // サブウィンドウ(地震タブ単体表示)として起動されたかどうか。
 // メインウィンドウでは null。ウィンドウごとに不変。
@@ -168,16 +169,31 @@ export default function App() {
     if (!SUB_WINDOW) saveDisplayType(nextDisplayType);
   }
 
+  // サブウィンドウのタイトルは表示種別に追従させる (要件書§10.13)
+  useEffect(() => {
+    if (!SUB_WINDOW || !isTauri()) return;
+    import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) =>
+        getCurrentWindow().setTitle(`MeteoQuake - 地震（${displayTypeChipLabel(displayType)}）`))
+      .catch(() => {});
+  }, [displayType]);
+
   // サブウィンドウの表示モード (通常/フローティング3種)。切替はRust側で
   // ウィンドウのサイズ・位置・最前面・枠を変える。
   const [subWindowMode, setSubWindowMode] = useState(SUB_WINDOW?.mode ?? "normal");
+  const [subWindowError, setSubWindowError] = useState(null);
   function handleChangeSubWindowMode(nextMode) {
+    const prevMode = subWindowMode;
     setSubWindowMode(nextMode);
-    changeSubWindowMode(nextMode).catch(() => {});
+    setSubWindowError(null);
+    changeSubWindowMode(nextMode).catch((e) => {
+      // 失敗したら表示上のモードを実際の窓の形に戻して知らせる
+      setSubWindowMode(prevMode);
+      setSubWindowError(`モード切替に失敗: ${e}`);
+    });
   }
   // メインウィンドウの「別ウィンドウで開く」メニュー
   const [subWindowMenuOpen, setSubWindowMenuOpen] = useState(false);
-  const [subWindowError, setSubWindowError] = useState(null);
   function handleOpenSubWindow(mode) {
     setSubWindowMenuOpen(false);
     setSubWindowError(null);
@@ -3635,6 +3651,7 @@ export default function App() {
           shakeEventCardsEnabled={shakeEventCardsEnabled}
           mode={subWindowMode}
           onChangeMode={handleChangeSubWindowMode}
+          error={subWindowError}
         />
       </NowcastColorSchemeContext.Provider>
       </LongPeriodContext.Provider>
@@ -3655,7 +3672,7 @@ export default function App() {
 
       {/* サブウィンドウの操作バー (モード切替・閉じる・ドラッグ) */}
       {SUB_WINDOW && (
-        <SubWindowHeader mode={subWindowMode} onChangeMode={handleChangeSubWindowMode}/>
+        <SubWindowHeader mode={subWindowMode} onChangeMode={handleChangeSubWindowMode} error={subWindowError}/>
       )}
 
       {/* メインウィンドウ: 地震タブを別ウィンドウで開くボタンとメニュー (Windows版のみ) */}

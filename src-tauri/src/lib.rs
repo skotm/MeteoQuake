@@ -266,10 +266,13 @@ fn sub_window_position(
     let scale = monitor.scale_factor();
     let mw = monitor.size().width as f64 / scale;
     let mh = monitor.size().height as f64 / scale;
+    // マルチモニタではプライマリの原点が (0,0) とは限らない
+    let ox = monitor.position().x as f64 / scale;
+    let oy = monitor.position().y as f64 / scale;
     match mode {
-        "float-right" => Some((mw - width - 12.0, ((mh - height) / 2.0).max(12.0))),
-        "float-event" => Some((mw - width - 16.0, 16.0)),
-        "float-always" => Some((mw - width - 16.0, (mh - height - 56.0).max(12.0))),
+        "float-right" => Some((ox + mw - width - 12.0, oy + ((mh - height) / 2.0).max(12.0))),
+        "float-event" => Some((ox + mw - width - 16.0, oy + 16.0)),
+        "float-always" => Some((ox + mw - width - 16.0, oy + (mh - height - 56.0).max(12.0))),
         _ => None,
     }
 }

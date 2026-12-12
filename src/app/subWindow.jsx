@@ -62,7 +62,7 @@ async function currentWindow() {
  * モード切替・閉じる操作ができるようにする。通常モード(枠あり)でも
  * モード切替のために出す。
  */
-export function SubWindowHeader({ mode, onChangeMode }) {
+export function SubWindowHeader({ mode, onChangeMode, error = null }) {
   const { tokens } = useContext(ThemeContext);
   const floating = mode !== "normal";
   return (
@@ -73,6 +73,13 @@ export function SubWindowHeader({ mode, onChangeMode }) {
         display: "flex", alignItems: "center", gap: 4,
       }}
     >
+      {error && (
+        <Glass radius={999} style={{ padding: "4px 10px" }}>
+          <span style={{ fontSize: 10.5, fontWeight: 700, color: tokens.text, whiteSpace: "nowrap" }}>
+            {error}
+          </span>
+        </Glass>
+      )}
       <Glass radius={999} style={{ display: "flex", alignItems: "center", gap: 2, padding: "3px 4px" }}>
         {SUB_WINDOW_MODES.map((m) => (
           <PressableButton
@@ -112,7 +119,7 @@ export function SubWindowHeader({ mode, onChangeMode }) {
  * または地震検知(確定)の間だけ、既存のEEWカード/検知カードを表示する。
  * 消える条件は既存カードと同じ (EEW/検知イベントが終われば消える)。
  */
-export function EventCardWindow({ eews, shakeEvents, shakeEventCardsEnabled = true, mode, onChangeMode }) {
+export function EventCardWindow({ eews, shakeEvents, shakeEventCardsEnabled = true, mode, onChangeMode, error = null }) {
   const { tokens } = useContext(ThemeContext);
   const activeEews = (eews || []).filter((e) => !e.cancelled);
   const confirmedShakes = shakeEventCardsEnabled
@@ -154,7 +161,7 @@ export function EventCardWindow({ eews, shakeEvents, shakeEventCardsEnabled = tr
         padding: "40px 8px 8px", background: tokens.pageBg,
       }}
     >
-      <SubWindowHeader mode={mode} onChangeMode={onChangeMode} />
+      <SubWindowHeader mode={mode} onChangeMode={onChangeMode} error={error} />
       {!active && (
         <Glass radius={16} style={{ margin: "6px 8px", padding: "14px 16px" }}>
           <div style={{ fontSize: 14, fontWeight: 800, color: tokens.text, marginBottom: 6 }}>
