@@ -219,7 +219,7 @@ export function RealtimeIntensityThresholdBar({ threshold, onChangeThreshold, di
 
   return (
     <Glass radius={11} style={{ animation: "appear 0.35s cubic-bezier(.25,1,.5,1)" }}>
-      <div style={{ padding: "5px 10px 4px", width: 200 }}>
+      <div style={{ padding: "5px 10px 4px", width: scale.unit ? 236 : 200 }}>
         <div style={{ position: "relative" }}>
           {/* カラースケール本体(ドラッグでしきい値を変更) */}
           <div
@@ -289,7 +289,7 @@ export function RealtimeIntensityThresholdBar({ threshold, onChangeThreshold, di
                 transform: v === SHINDO_MIN_INTENSITY
                   ? "translateX(0%)"
                   : v === SHINDO_MAX_INTENSITY ? "translateX(-100%)" : "translateX(-50%)",
-                fontSize: 8,
+                fontSize: scale.unit ? 7.5 : 8,
                 lineHeight: "10px",
                 fontWeight: 700,
                 fontVariantNumeric: "tabular-nums",
