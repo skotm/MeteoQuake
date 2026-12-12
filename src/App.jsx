@@ -2,6 +2,11 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } fr
 import { isTauri } from "@tauri-apps/api/core";
 import { useRealtimeStream } from "./useRealtimeStream";
 import { loadStoredDisplayType, saveDisplayType } from "./app/displayTypes";
+import { SUB_WINDOW_MODES, parseSubWindowParams, openSubWindow, changeSubWindowMode, SubWindowHeader, EventCardWindow } from "./app/subWindow";
+
+// サブウィンドウ(地震タブ単体表示)として起動されたかどうか。
+// メインウィンドウでは null。ウィンドウごとに不変。
+const SUB_WINDOW = typeof window !== "undefined" ? parseSubWindowParams() : null;
 import { useReplayPlayer } from "./useReplayPlayer";
 import { buildReplayEewsAt } from "./replayEew";
 import { prepareShakeTest, isShakeTestFinished, computeShakeTestValues } from "./engines/shakeTestSimulation";
@@ -152,12 +157,31 @@ export default function App() {
   // 表示種別(強震モニタ/長周期モニタ)。Windows版でのみ切り替え可能で、
   // 地震タブの地図を左クリックした時のメニューから選ぶ。選択は保存して
   // 次回起動時も復元する。Web版では常に jma_s のまま(メニュー自体出さない)。
-  const [displayType, setDisplayType] = useState(loadStoredDisplayType);
+  const [displayType, setDisplayType] = useState(
+    () => SUB_WINDOW?.displayType ?? loadStoredDisplayType()
+  );
   const applyDisplayType = realtimeStream.setDisplayType;
   useEffect(() => { applyDisplayType(displayType); }, [displayType, applyDisplayType]);
   function handleDisplayTypeChange(nextDisplayType) {
     setDisplayType(nextDisplayType);
-    saveDisplayType(nextDisplayType);
+    // サブウィンドウの種別はそのウィンドウ限り (メインの設定を上書きしない)
+    if (!SUB_WINDOW) saveDisplayType(nextDisplayType);
+  }
+
+  // サブウィンドウの表示モード (通常/フローティング3種)。切替はRust側で
+  // ウィンドウのサイズ・位置・最前面・枠を変える。
+  const [subWindowMode, setSubWindowMode] = useState(SUB_WINDOW?.mode ?? "normal");
+  function handleChangeSubWindowMode(nextMode) {
+    setSubWindowMode(nextMode);
+    changeSubWindowMode(nextMode).catch(() => {});
+  }
+  // メインウィンドウの「別ウィンドウで開く」メニュー
+  const [subWindowMenuOpen, setSubWindowMenuOpen] = useState(false);
+  const [subWindowError, setSubWindowError] = useState(null);
+  function handleOpenSubWindow(mode) {
+    setSubWindowMenuOpen(false);
+    setSubWindowError(null);
+    openSubWindow(mode, displayType).catch((e) => setSubWindowError(String(e)));
   }
 
   // リプレイファイル(バックフィルサーバーで生成した過去データ)の再生。
@@ -192,6 +216,7 @@ export default function App() {
   const NAV_TRANSITION_MS = 480;
   const navTapStateRef = useRef({ rawTime: 0, logicalTapTime: 0 });
   function handleNavTap(id) {
+    if (SUB_WINDOW && id !== "quake") return;
     if (id !== activeNav) {
       setActiveNav(id);
       return;
@@ -325,7 +350,7 @@ export default function App() {
 
   function handleChangeRealtimeIntensityThreshold(next) {
     setRealtimeIntensityThresholdState(next);
-    saveRealtimeIntensityThreshold(next);
+    if (!SUB_WINDOW) saveRealtimeIntensityThreshold(next);
   }
 
   // 震度上昇中レイヤー(前回の更新時点より震度が上がった観測点を黄色いリングで
@@ -3593,6 +3618,32 @@ export default function App() {
     setTideStationSelectSignal(n => n + 1);
   }
 
+  // フローティング「イベント時のみ」: 普段はウィンドウを隠し、EEW/検知の
+  // カードだけを表示する (消える条件は既存カードと同じ)。
+  if (SUB_WINDOW && subWindowMode === "float-event") {
+    return (
+      <ThemeContext.Provider value={themeContextValue}>
+      <GlassOpaqueContext.Provider value={glassOpaqueContextValue}>
+      <QuakeColorSchemeContext.Provider value={quakeColorScheme}>
+      <LongPeriodContext.Provider value={longPeriodCtxValue}>
+      <NowcastColorSchemeContext.Provider value={nowcastColorScheme}>
+        <GlobalStyles tokens={themeContextValue.tokens}/>
+        <Filters/>
+        <EventCardWindow
+          eews={effectiveEews}
+          shakeEvents={shakeEvents}
+          shakeEventCardsEnabled={shakeEventCardsEnabled}
+          mode={subWindowMode}
+          onChangeMode={handleChangeSubWindowMode}
+        />
+      </NowcastColorSchemeContext.Provider>
+      </LongPeriodContext.Provider>
+      </QuakeColorSchemeContext.Provider>
+      </GlassOpaqueContext.Provider>
+      </ThemeContext.Provider>
+    );
+  }
+
   return (
     <ThemeContext.Provider value={themeContextValue}>
     <GlassOpaqueContext.Provider value={glassOpaqueContextValue}>
@@ -3601,6 +3652,56 @@ export default function App() {
     <NowcastColorSchemeContext.Provider value={nowcastColorScheme}>
       <GlobalStyles tokens={themeContextValue.tokens}/>
       <Filters/>
+
+      {/* サブウィンドウの操作バー (モード切替・閉じる・ドラッグ) */}
+      {SUB_WINDOW && (
+        <SubWindowHeader mode={subWindowMode} onChangeMode={handleChangeSubWindowMode}/>
+      )}
+
+      {/* メインウィンドウ: 地震タブを別ウィンドウで開くボタンとメニュー (Windows版のみ) */}
+      {!SUB_WINDOW && isTauri() && (
+        <div style={{ position: "fixed", top: 10, right: 10, zIndex: 90, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+          <Glass radius={999}>
+            <PressableButton
+              type="button"
+              onClick={() => setSubWindowMenuOpen((v) => !v)}
+              style={{
+                border: "none", cursor: "pointer", borderRadius: 999, background: "transparent",
+                padding: "6px 12px", fontSize: 11.5, fontWeight: 700,
+                color: themeContextValue.tokens.textSecondary, whiteSpace: "nowrap",
+              }}
+            >
+              別ウィンドウ
+            </PressableButton>
+          </Glass>
+          {subWindowMenuOpen && (
+            <Glass radius={16} style={{ padding: 6, minWidth: 230 }}>
+              {SUB_WINDOW_MODES.map((m) => (
+                <PressableButton
+                  key={m.id}
+                  type="button"
+                  onClick={() => handleOpenSubWindow(m.id)}
+                  style={{
+                    display: "block", width: "100%", textAlign: "left",
+                    border: "none", cursor: "pointer", borderRadius: 10, background: "transparent",
+                    padding: "8px 10px", fontSize: 12.5, fontWeight: 600,
+                    color: themeContextValue.tokens.text,
+                  }}
+                >
+                  {m.label}
+                </PressableButton>
+              ))}
+            </Glass>
+          )}
+          {subWindowError && (
+            <Glass radius={12} style={{ padding: "8px 12px", maxWidth: 280 }}>
+              <span style={{ fontSize: 12, fontWeight: 600, color: themeContextValue.tokens.text }}>
+                {subWindowError}
+              </span>
+            </Glass>
+          )}
+        </div>
+      )}
 
       {!isConsentUpToDate(consent) && (
         <ConsentGate storedConsent={consent} onAgree={handleAgreeConsent}/>
@@ -4164,9 +4265,12 @@ export default function App() {
               <div style={{ height: "100%", animation: "appear 0.4s cubic-bezier(.25,1,.5,1) 0.1s backwards" }}>
                 <Glass radius={tabPlacement === "corner" ? WIDE_PANEL_RADIUS_ATTACHED : 28} rimClip={tabPlacement === "corner" ? widePanelRimClip(CORNER_TAB_STACK_HEIGHT) : undefined} style={{ height: "100%" }}>
                   <div style={{ display: "flex", alignItems: "stretch", height: "100%" }}>
-                    {tabPlacement !== "corner" && (
+                    {tabPlacement !== "corner" && !SUB_WINDOW && (
                       <>
-                        <div style={{ width: WIDE_RAIL_WIDTH, flexShrink: 0, position: "relative" }}>
+                        <div
+                          style={{ width: WIDE_RAIL_WIDTH, flexShrink: 0, position: "relative" }}
+                          onContextMenu={isTauri() ? (e) => { e.preventDefault(); setSubWindowMenuOpen(true); } : undefined}
+                        >
                           <SideNavRail active={activeNav} onNav={handleNavTap} uiScale={wideUIScale}/>
                         </div>
                         <div style={{ width: 1, alignSelf: "stretch", background: `rgba(${tokens.ink},0.14)` }}/>
@@ -4178,6 +4282,7 @@ export default function App() {
                       quakeViewMode={effectiveQuakeViewMode}
                       onQuakeViewModeChange={setQuakeViewMode}
                       onNav={handleNavTap}
+                      hideNavBar={!!SUB_WINDOW}
                       navCollapseSignal={navCollapseSignal}
                       navDoubleTapSignal={navDoubleTapSignal}
                       layerOpen={layerOpen}
@@ -4375,6 +4480,7 @@ export default function App() {
               quakeViewMode={effectiveQuakeViewMode}
               onQuakeViewModeChange={setQuakeViewMode}
               onNav={handleNavTap}
+              hideNavBar={!!SUB_WINDOW}
               navCollapseSignal={navCollapseSignal}
               navDoubleTapSignal={navDoubleTapSignal}
               layerOpen={layerOpen}

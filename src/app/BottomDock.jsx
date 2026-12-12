@@ -127,6 +127,8 @@ export function BottomDock({
   onEpicenterLoadingChange,
   mapSelectSignal,
   uiScale = 1,
+  // サブウィンドウ(地震タブ単体表示)ではタブバー(ナビ行)を出さない
+  hideNavBar = false,
 }) {
   const { tokens, mode } = useContext(ThemeContext);
   const { opaque: glassOpaque } = useContext(GlassOpaqueContext);
@@ -2843,8 +2845,8 @@ export function BottomDock({
       )}
 
       {/* ハンバーガー式: フローティング中はカードの右上に「全画面」ボタン。全画面中は背景・上部のボタン行・ドロワー。 */}
-      {hamburger && !hamFs && currentHeight > 0 && <HamburgerExpandButton onClick={() => setHamFullscreen(true)}/>}
-      {hamburger && (
+      {hamburger && !hideNavBar && !hamFs && currentHeight > 0 && <HamburgerExpandButton onClick={() => setHamFullscreen(true)}/>}
+      {hamburger && !hideNavBar && (
         <HamburgerLayer
           fullscreen={hamFs}
           menuOpen={hamFs && hamMenuOpen}
@@ -2865,7 +2867,7 @@ export function BottomDock({
       {/* タブボタンを「フローティングの右上」に出す設定(縦画面): パネルの上辺の右端につなげて横並びで置く。
           この箱の下端(bottom:100%)がパネルの上端なので、パネルの高さに追従する。パネルと同じ
           幅の枠(maxWidth 480、中央寄せ)の右端に揃える。パネルが閉じている間は、独立した丸ピルになる。 */}
-      {cornerTabs && !isWide && (
+      {cornerTabs && !isWide && !hideNavBar && (
         <div style={{ position: "absolute", left: 16, right: 16, bottom: "100%", display: "flex", justifyContent: "center", pointerEvents: "none", zIndex: 10, animation: "appearFade 0.4s ease-out 0.1s backwards" }}>
           <div style={{ width: "100%", maxWidth: 480, minWidth: 240, display: "flex", justifyContent: "flex-end" }}>
             <div
@@ -2965,7 +2967,7 @@ export function BottomDock({
             重ね合わせが原因と思われる表示崩れが発生したため、
             ハンドル行自体の高さを広げてタップ範囲とするシンプルな
             構成に戻した(見た目のバー位置は中央のまま変わらない)。 */}
-        {!isWide && !cornerTabs && !hamFs && (
+        {!isWide && !cornerTabs && !hamFs && !hideNavBar && (
         <div
           onPointerDown={handlePointerDown}
           style={{

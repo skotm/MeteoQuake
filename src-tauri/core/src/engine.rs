@@ -13,7 +13,7 @@
 //! され、以降のフレームはスナップショットとの差分になる
 //! (フロントが bootstrap を受け直した時に整合させるため)。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -97,10 +97,11 @@ struct Shared {
     /// 診断ログの重複抑制用 (最後に出した収集結果サマリ)。
     last_kmoni_log: String,
     last_snet_log: String,
-    /// 表示チャンネルの種別 (`jma_s` の間は追加取得しない)。
-    display_type: String,
-    display_failure_streak: u32,
-    last_display_log: String,
+    /// 表示チャンネルの種別ごとの参照カウント (サブウィンドウ対応)。
+    /// `jma_s` は検知チャンネルで賄うため追加取得しない。
+    display_type_counts: HashMap<String, u32>,
+    display_failure_streaks: HashMap<String, u32>,
+    last_display_logs: HashMap<String, String>,
 }
 
 impl Default for Shared {
@@ -115,9 +116,9 @@ impl Default for Shared {
             last_snet_data_time: None,
             last_kmoni_log: String::new(),
             last_snet_log: String::new(),
-            display_type: DEFAULT_DISPLAY_TYPE.to_string(),
-            display_failure_streak: 0,
-            last_display_log: String::new(),
+            display_type_counts: HashMap::new(),
+            display_failure_streaks: HashMap::new(),
+            last_display_logs: HashMap::new(),
         }
     }
 }
@@ -268,21 +269,43 @@ impl CollectorEngine {
         self.handle.is_some()
     }
 
-    /// 表示チャンネルの種別を切り替える。`jma_s` に戻すと追加取得は
-    /// 止まる (フロントは検知チャンネルの数値表示に戻る)。
-    pub fn set_display_type(&self, image_type: &str) -> Result<(), String> {
+    /// 表示チャンネルの種別を1つ確保する (参照カウント)。
+    /// 複数ウィンドウが別々の種別を見られるよう、種別ごとに数える。
+    /// 同じ種別を複数ウィンドウで見ても取得は1回だけになる。
+    pub fn acquire_display_type(&self, image_type: &str) -> Result<(), String> {
         if !is_valid_display_type(image_type) {
             return Err(format!("unknown display type: {image_type}"));
         }
         let mut shared = self.shared.lock().unwrap();
-        shared.display_type = image_type.to_string();
-        shared.display_failure_streak = 0;
-        shared.last_display_log = String::new();
+        let count = shared.display_type_counts.entry(image_type.to_string()).or_insert(0);
+        *count += 1;
+        if *count == 1 {
+            shared.display_failure_streaks.insert(image_type.to_string(), 0);
+            shared.last_display_logs.insert(image_type.to_string(), String::new());
+        }
         Ok(())
     }
 
-    pub fn display_type(&self) -> String {
-        self.shared.lock().unwrap().display_type.clone()
+    /// 表示チャンネルの種別の確保を1つ手放す。参照が無くなった種別は
+    /// 追加取得を止める。
+    pub fn release_display_type(&self, image_type: &str) {
+        let mut shared = self.shared.lock().unwrap();
+        if let Some(count) = shared.display_type_counts.get_mut(image_type) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                shared.display_type_counts.remove(image_type);
+                shared.display_failure_streaks.remove(image_type);
+                shared.last_display_logs.remove(image_type);
+            }
+        }
+    }
+
+    /// 現在確保されている表示種別の一覧 (診断・テスト用)。
+    pub fn display_types(&self) -> Vec<String> {
+        let shared = self.shared.lock().unwrap();
+        let mut types: Vec<String> = shared.display_type_counts.keys().cloned().collect();
+        types.sort();
+        types
     }
 
     /// 収集を開始し、差分フレーム (protocol バイナリ) の受信側を返す。
@@ -413,21 +436,28 @@ async fn tick(
         let _ = tx.send(EngineEvent::IntensityFrame(buf));
     }
 
-    // --- 表示チャンネル tick (jma_s 以外の時だけ毎秒追加取得) ---
-    let display_type = shared.lock().unwrap().display_type.clone();
-    if display_type != DEFAULT_DISPLAY_TYPE {
+    // --- 表示チャンネル tick (確保中の種別ごとに毎秒追加取得) ---
+    let display_types: Vec<String> = {
+        let s = shared.lock().unwrap();
+        s.display_type_counts
+            .keys()
+            .filter(|t| t.as_str() != DEFAULT_DISPLAY_TYPE)
+            .cloned()
+            .collect()
+    };
+    for display_type in display_types {
         match collect_display(client, &display_type, kmoni_points, now_unix_ms()).await {
             Ok((data_time, colors)) => {
-                // 取得中に種別が切り替わっていたら、この結果は捨てる
+                // 取得中に確保が外れていたら、この結果は捨てる
                 // (フロント側でも種別照合するが、無駄な送信を避ける)。
                 let mut s = shared.lock().unwrap();
-                if s.display_type == display_type {
-                    s.display_failure_streak = 0;
+                if s.display_type_counts.contains_key(&display_type) {
+                    s.display_failure_streaks.insert(display_type.clone(), 0);
                     if let Some(log) = logger {
                         // 件数は毎秒揺れるので、正常状態への遷移時だけ記録する
                         let key = format!("ok:{display_type}");
-                        if key != s.last_display_log {
-                            s.last_display_log = key;
+                        if s.last_display_logs.get(&display_type) != Some(&key) {
+                            s.last_display_logs.insert(display_type.clone(), key);
                             log(format!("display[{display_type}]: colors={}", colors.len()));
                         }
                     }
@@ -438,17 +468,19 @@ async fn tick(
             }
             Err(e) => {
                 let mut s = shared.lock().unwrap();
-                if s.display_type == display_type {
-                    s.display_failure_streak += 1;
+                if s.display_type_counts.contains_key(&display_type) {
+                    let streak = s.display_failure_streaks.entry(display_type.clone()).or_insert(0);
+                    *streak += 1;
+                    let streak_now = *streak;
                     if let Some(log) = logger {
                         let summary = format!("display[{display_type}]: error {e}");
-                        if summary != s.last_display_log {
-                            s.last_display_log = summary.clone();
+                        if s.last_display_logs.get(&display_type) != Some(&summary) {
+                            s.last_display_logs.insert(display_type.clone(), summary.clone());
                             log(summary);
                         }
                     }
                     // 連続失敗が続いたら古い色を消すため空フレームを1回送る
-                    if s.display_failure_streak == DISPLAY_FAILURE_THRESHOLD {
+                    if streak_now == DISPLAY_FAILURE_THRESHOLD {
                         drop(s);
                         let frame = encode_display_frame(now_unix_ms(), &BTreeMap::new());
                         let _ = tx.send(EngineEvent::DisplayFrame { display_type, frame });
@@ -457,6 +489,7 @@ async fn tick(
             }
         }
     }
+
 }
 
 #[cfg(test)]
@@ -504,6 +537,22 @@ mod tests {
         assert!(engine.start().is_none());
         engine.stop();
         assert!(!engine.is_running());
+    }
+
+    #[test]
+    fn display_type_refcount() {
+        let engine = CollectorEngine::with_client(reqwest::Client::new()).unwrap();
+        engine.acquire_display_type("acmap_s").unwrap();
+        engine.acquire_display_type("acmap_s").unwrap();
+        engine.acquire_display_type("abrspmx_s").unwrap();
+        assert_eq!(engine.display_types(), vec!["abrspmx_s", "acmap_s"]);
+        engine.release_display_type("acmap_s");
+        assert_eq!(engine.display_types(), vec!["abrspmx_s", "acmap_s"]);
+        engine.release_display_type("acmap_s");
+        assert_eq!(engine.display_types(), vec!["abrspmx_s"]);
+        // 未確保の種別の release は無害
+        engine.release_display_type("vcmap_s");
+        assert!(engine.acquire_display_type("bogus_s").is_err());
     }
 
     #[test]
