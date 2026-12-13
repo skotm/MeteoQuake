@@ -353,10 +353,8 @@ export function MapCanvas({
             pitch: 0,
             // 軽量化: タイルキャッシュ上限と描画解像度を絞る。
             // サブウィンドウは窓ごとに地図を持つため特に絞る。
-            maxTileCacheSize: lightweightRef.current ? 40 : 100,
-            pixelRatio: lightweightRef.current
-              ? Math.min(window.devicePixelRatio || 1, 1.25)
-              : undefined,
+            maxTileCacheSize: lightweightRef.current ? 40 : 60,
+            pixelRatio: Math.min(window.devicePixelRatio || 1, lightweightRef.current ? 1.25 : 1.5),
             fadeDuration: 0,
             attributionControl: false,
             // ナビゲーション操作はLiquid Glassの自前ボタンで行うため
@@ -2136,9 +2134,12 @@ export function MapCanvas({
     };
     map.on("movestart", onMoveStart);
     map.on("moveend", onMoveEnd);
+    const onVisibility = () => { if (!document.hidden) onMoveEnd(); };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       map.off("movestart", onMoveStart);
       map.off("moveend", onMoveEnd);
+      document.removeEventListener("visibilitychange", onVisibility);
       mapInteractingRef.current = false;
     };
   }, [status]);
@@ -2295,7 +2296,9 @@ export function MapCanvas({
         || maxIntensity >= 0.5
         || Math.abs(features.length - lastRealtimeFeatureCountRef.current) > 50;
       const nowMs = Date.now();
-      if (mapInteractingRef.current) {
+      if (mapInteractingRef.current || document.hidden) {
+        // 操作中・非表示中(最小化等)は描画を止め、最新分だけ保留する。
+        // 検知・推定のtickはこの分岐の外で継続する。
         pendingRealtimeFeaturesRef.current = { features, sig };
       } else if (sig !== lastRealtimeSigRef.current) {
         if (!urgent && nowMs - lastRealtimeApplyAtRef.current < 2000) {
