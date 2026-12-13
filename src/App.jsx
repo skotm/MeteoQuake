@@ -4212,21 +4212,23 @@ export default function App() {
             )}
 
             {isTauri() && showRealtimeMapLayers && displayType !== "jma_s" && (
-              <div style={{ marginBottom: -4 }}>
+              <div style={{ marginBottom: -4, order: isWide ? 1 : 3 }}>
                 <DisplayTypeBadge label={displayTypeChipLabel(displayType)}/>
               </div>
             )}
             {SUB_WINDOW && showSubClock && (
-              <div style={{ marginBottom: -4 }}>
+              <div style={{ marginBottom: -4, order: 2 }}>
                 <SubWindowClock dataTime={realtimeDataTimeForMap}/>
               </div>
             )}
             {showRealtimeMapLayers && (
-              <RealtimeIntensityThresholdBar
-                threshold={realtimeIntensityThreshold}
-                onChangeThreshold={handleChangeRealtimeIntensityThreshold}
-                displayType={displayType}
-              />
+              <div style={{ order: isWide ? 3 : 1 }}>
+                <RealtimeIntensityThresholdBar
+                  threshold={realtimeIntensityThreshold}
+                  onChangeThreshold={handleChangeRealtimeIntensityThreshold}
+                  displayType={displayType}
+                />
+              </div>
             )}
           </div>
         )}

@@ -8,6 +8,7 @@
 // 共有エンジンから全ウィンドウへブロードキャストされるため、ウィンドウが
 // 増えても配信元への取得回数は増えない。
 
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { EewDetailFloatingCard } from "./eewUi";
 import { ShakeEventCard, RealtimeDataTimeBadge } from "./mapOverlayUi";
@@ -35,7 +36,22 @@ export async function openSubWindow(displayType) {
  * 既存のEEWカード/検知カードをフローティングとして地図の上に表示する。
  * 消える条件は既存カードと同じ (EEW/検知イベントが終われば消える)。
  */
+// ウィンドウサイズに応じたカードの倍率。基準 1100x760 で等倍、
+// 小さいウィンドウでは縮小し、大きいウィンドウでは少しだけ拡大する。
+function useCardScale() {
+  const calc = () => Math.min(1.15, Math.max(0.6,
+    Math.min(window.innerWidth / 1100, window.innerHeight / 760)));
+  const [scale, setScale] = useState(calc);
+  useEffect(() => {
+    const onResize = () => setScale(calc());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  return scale;
+}
+
 export function SubWindowEventCards({ eews, shakeEvents, shakeEventCardsEnabled = true }) {
+  const cardScale = useCardScale();
   const activeEews = (eews || []).filter((e) => !e.cancelled);
   const confirmedShakes = shakeEventCardsEnabled
     ? (shakeEvents || []).filter((e) => e.confirmed)
@@ -47,7 +63,8 @@ export function SubWindowEventCards({ eews, shakeEvents, shakeEventCardsEnabled 
       data-floating-panel="sub-event"
       style={{
         position: "fixed", left: 12, bottom: 12, zIndex: 45,
-        width: "min(460px, calc(100vw - 24px))",
+        width: 460, maxWidth: "calc(100vw - 24px)",
+        transform: `scale(${cardScale})`, transformOrigin: "bottom left",
         display: "flex", flexDirection: "column",
       }}
     >
