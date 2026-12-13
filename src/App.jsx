@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, lazy, Suspense } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { useRealtimeStream } from "./useRealtimeStream";
 import { loadStoredDisplayType, saveDisplayType } from "./app/displayTypes";
@@ -67,7 +67,10 @@ import { NowcastColorSchemeContext, loadStoredNowcastColorScheme, saveNowcastCol
 import { NowcastLegend, PrecipLegend, RiskLegend, RiverLegend, WarningLegend, WdistLegend } from "./app/weatherLegends";
 import { AmedasLegend } from "./app/amedasUi";
 import { fetchWarningLevelMap_combined, loadWarningAreaNameIndex } from "./app/warnings";
-import { BottomDock } from "./app/BottomDock";
+// BottomDock(全タブUI・気象/津波/警報/設定/検索)は遅延読み込みする。
+// サブウィンドウでは設定を開くまで不要で、初期チャンクから外すことで
+// サブの起動を軽くする(軽量化 段階1)。
+const BottomDock = lazy(() => import("./app/BottomDock").then(m => ({ default: m.BottomDock })));
 
 // ブラウザのアイドル時間に処理を実行する(対応しない環境では少し遅らせて実行)。
 // 起動直後のクリティカルパス(地図の初期化など)と競合させたくない先読みに使う。
@@ -4286,6 +4289,7 @@ function AppMain({ consent, onAgreeConsent }) {
                         <div style={{ width: 1, alignSelf: "stretch", background: `rgba(${tokens.ink},0.14)` }}/>
                       </>
                     )}
+                    <Suspense fallback={null}>
                     <BottomDock
                       active={effectiveNav}
                       navActive={activeNav}
@@ -4465,6 +4469,7 @@ function AppMain({ consent, onAgreeConsent }) {
                   onEpicenterLoadingChange={setEpicenterLoading}
                   mapSelectSignal={mapSelectSignal}
                 />
+                    </Suspense>
               </div>
             </Glass>
               {/* タブボタンを「フローティングの右上」に出す設定: パネルの右辺につなげて(右上に)縦並びで置く。 */}
@@ -4484,6 +4489,7 @@ function AppMain({ consent, onAgreeConsent }) {
               )}
               </div>
           ) : (
+            <Suspense fallback={null}>
             <BottomDock
               active={effectiveNav}
               navActive={activeNav}
@@ -4661,6 +4667,7 @@ function AppMain({ consent, onAgreeConsent }) {
               onEpicenterLoadingChange={setEpicenterLoading}
               mapSelectSignal={mapSelectSignal}
             />
+            </Suspense>
           )}
         </div>)}
 

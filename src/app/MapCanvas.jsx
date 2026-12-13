@@ -2002,7 +2002,9 @@ export function MapCanvas({
   // shouldUseAnalysisWorker()で決まる(既定は同期。URLの ?analysisWorker=1 で、Workerを有効にできる)。
   // Workerは、最初に使われた時に作られる(描画中には作らない)。作れない・エラーが起きた場合は、同期に戻る。
   const analysisRef = useRef(null);
-  if (!analysisRef.current) {
+  // サブウィンドウ(sharedAnalysisあり)は検知・推定をメインから共有するため、
+  // 解析エンジン自体を生成しない(軽量化 段階1)。
+  if (!analysisRef.current && !sharedAnalysis) {
     analysisRef.current = new AnalysisRunner({
       useWorker: shouldUseAnalysisWorker(),
       createWorker: () => new Worker(new URL("../workers/earthquakeWorker.ts", import.meta.url), { type: "module" }),
@@ -2049,22 +2051,23 @@ export function MapCanvas({
   useEffect(() => {
     if (realtimeStations.length === 0) return;
     // 検知器の初期化(近傍点リストの再計算)。微弱検知の設定は、検知器を作る前に反映される。
-    analysisRef.current.setStations(realtimeStations, weakArrayDetectionEnabledRef.current, includeOceanBottomStations);
+    analysisRef.current?.setStations(realtimeStations, weakArrayDetectionEnabledRef.current, includeOceanBottomStations);
   }, [realtimeStations, includeOceanBottomStations]);
   // 設定の切り替えを、実行中のエンジンへ反映する(グリッド検知の発火に必要な震度の水準も、微弱検知の設定に連動する)。
   useEffect(() => {
-    analysisRef.current.setWeakArrayEnabled(weakArrayDetectionEnabled);
+    analysisRef.current?.setWeakArrayEnabled(weakArrayDetectionEnabled);
   }, [weakArrayDetectionEnabled]);
   // 走時表(public/jma-travel-time.json)を、解析のWorkerへ渡す。Workerは自分のモジュール空間を持つため、
   // App.jsxがメインスレッドに設定した走時表は見えない。同期モードでは何もしない。取得はApp.jsxと同じ関数
   // (結果は共有される)。取得できなくても、定速モデルにフォールバックして動作は継続する(App.jsxと同じ)。
   useEffect(() => {
+    if (sharedAnalysis) return undefined; // サブでは走時表も不要
     let cancelled = false;
     loadJmaTravelTimeTable()
-      .then(json => { if (!cancelled) analysisRef.current.setTravelTable(json); })
+      .then(json => { if (!cancelled) analysisRef.current?.setTravelTable(json); })
       .catch(() => { /* 取得失敗はApp.jsx側でログに出している */ });
     return () => { cancelled = true; };
-  }, []);
+  }, [sharedAnalysis]);
 
   // 【データ源切り替え対策】揺れ検知エンジンへ渡している震度値の出どころ。
   // 優先順位はApp側のeffectiveRealtimeValuesと同じ(リプレイ再生中 >
