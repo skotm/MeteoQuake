@@ -1,0 +1,4 @@
+shapely
+mercantile
+mapbox-vector-tile
+pmtiles

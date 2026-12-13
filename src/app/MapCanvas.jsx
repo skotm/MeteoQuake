@@ -15,7 +15,7 @@ import { ShakeCameraFollower, SHAKE_RESUME_MS } from "./shakeCameraFollow";
 import { DEFAULT_CAMERA_SETTINGS } from "./settingsStorage";
 import { EMPTY_REALTIME_VALUES, QUAKE_COLOR_SCHEMES, QuakeColorSchemeContext, getLongPeriodStyleFromScheme, intensityValueToKey, replayJmaSubthresholdColor } from "./colorSchemes";
 import { ThemeContext } from "./theme";
-import { addAreasSourceAndLayers, buildMapStyle, loadAreasGeoData, loadBaseGeoData, loadEpicenterNamesData, loadFaultsData, loadMapLibre, loadPrefecturesData, loadPlateBoundariesData, loadTsunamiAreasData } from "./mapDataLoaders";
+import { addAreasSourceAndLayers, buildMapStyle, checkPmtiles, loadAreasGeoData, loadBaseGeoData, loadEpicenterNamesData, loadFaultsData, loadMapLibre, loadPrefecturesData, loadPlateBoundariesData, loadTsunamiAreasData } from "./mapDataLoaders";
 import { BOUNDARY_LINE_COLORS, EEW_FILL_LEGEND_ORDER, INTENSITY_LABEL, STATION_ICON_BASE_RADIUS, STATION_ICON_KEYS, getBoundaryHaloColor, registerAreaIcons, registerStationIcons } from "./stationIcons";
 import { EST_INTENSITY_MIN_INTENSITY_KEYS, QUAKE_INTENSITY_RANK, buildEpicenterCircleColorExpr, buildEpicenterCircleStrokeColorExpr, buildEstIntensityFillColorExpr, buildEstIntensityFillFeatures, buildEstIntensityGridFromImage, buildEstIntensityLineCoords, fetchEstimatedIntensityMatch, loadImageElement, meshCodeToBounds, offsetMeshCode } from "./estIntensity";
 import { EPICENTER_LABEL_CANVAS_SCALE, buildDetectedStationIdSet, buildEpicenterEstimateFeatures, buildTrueEpicenterFeatures, drawEpicenterLabelCanvas, updateEpicenterEstimateLabels } from "./shakeMapLayers";
@@ -2672,7 +2672,8 @@ export function MapCanvas({
         return Promise.resolve(true);
       }
       if (areasAttachPromiseRef.current) return areasAttachPromiseRef.current;
-      areasAttachPromiseRef.current = loadAreasGeoData()
+      areasAttachPromiseRef.current = checkPmtiles("areas")
+        .then(hasPmtiles => hasPmtiles ? null : loadAreasGeoData())
         .then(areas => {
           const m = mapRef.current;
           if (!m) return false;
