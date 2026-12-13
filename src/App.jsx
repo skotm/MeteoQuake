@@ -2438,6 +2438,8 @@ export default function App() {
   // 404になるが、epicenterEstimation.ts側が自動的に従来の定速モデルに
   // フォールバックするため、エラーはログに出すだけで動作は継続する。
   useEffect(() => {
+    // サブウィンドウでは検知・推定をメインから共有するため走時表は読まない
+    if (SUB_WINDOW) return;
     let cancelled = false;
     loadJmaTravelTimeTable()
       .then(json => { if (!cancelled) setJmaTravelTimeTable(tableFromJSON(json)); })

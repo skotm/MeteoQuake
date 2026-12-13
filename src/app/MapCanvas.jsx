@@ -357,7 +357,7 @@ export function MapCanvas({
             pixelRatio: lightweightRef.current
               ? Math.min(window.devicePixelRatio || 1, 1.25)
               : undefined,
-            fadeDuration: lightweightRef.current ? 0 : undefined,
+            fadeDuration: 0,
             attributionControl: false,
             // ナビゲーション操作はLiquid Glassの自前ボタンで行うため
             // 標準コントロールはあえて追加しない
@@ -2248,7 +2248,11 @@ export function MapCanvas({
           // 震度0(0.5未満)の範囲。震度1以上はuseIcon側で処理済み。
           dotColor = replayJmaSubthresholdColor(value);
         } else {
-          dotColor = intensityToShindoColor(value);
+          // 軽量化P0-1段階1: 平常時(0.5未満)は値を0.2刻みに量子化してから
+          // 色を作る。微小な揺れで色文字列が変わり続け、全点setDataが
+          // 走り続けるのを防ぐ。揺れたら(0.5以上)従来どおり細かく描く。
+          const colorValue = value < 0.5 ? Math.round(value / 0.2) * 0.2 : value;
+          dotColor = intensityToShindoColor(colorValue);
         }
         return {
           type: "Feature",
@@ -2280,7 +2284,12 @@ export function MapCanvas({
       //   揺れ始めたら(0.5以上)即時適用に戻る。リプレイ中と、表示点数が
       //   大きく変わった時(しきい値変更・表示種別切替等)も即時適用する。
       // 検知・推定のtickとスナップショット更新はこの分岐の外で常に行う(止めない)。
-      const sig = features.map(f => `${f.properties.id}:${f.properties.dotColor || ""}:${f.properties.intensityKey || ""}:${f.properties.isDetected ? 1 : 0}`).join(",");
+      const quantizeColor = (c) => {
+        if (!c || c[0] !== "#" || c.length !== 7) return c || "";
+        const q = (i) => Math.round(parseInt(c.slice(i, i + 2), 16) / 16);
+        return `${q(1)},${q(3)},${q(5)}`;
+      };
+      const sig = features.map(f => `${f.properties.id}:${quantizeColor(f.properties.dotColor)}:${f.properties.intensityKey || ""}:${f.properties.isDetected ? 1 : 0}`).join(",");
       const maxIntensity = features.length ? features[features.length - 1].properties.intensity : -Infinity;
       const urgent = replayActive
         || maxIntensity >= 0.5
