@@ -4,7 +4,7 @@ import { ThemeContext } from "./theme";
 import { QUAKE_COLOR_SCHEMES, QuakeColorSchemeContext, getIntensityStyleFromScheme, getLongPeriodStyleFromScheme } from "./colorSchemes";
 import { Glass, PressableButton } from "./glass";
 import { findEpicenterNameByPoint, findSingleEpicenterPlace } from "./geo";
-import { loadEpicenterNamesData, loadGeoData } from "./mapDataLoaders";
+import { loadBaseGeoData, loadEpicenterNamesData } from "./mapDataLoaders";
 import { TSUNAMI_GRADE_INFO, tsunamiGradeInfo, tsunamiHeightBandGrade } from "./tsunamiData";
 import { displayTypeScale } from "./displayTypes";
 
@@ -389,7 +389,8 @@ const SHAKE_LEVEL_ACCENTS = ["#FFC107", "#FFC107", "#FF9F0A", "#FF453A", "#FF453
 
 // 場所の判定に使うデータ(震央地名 ep.json 約670KB と 都道府県 prefectures.json)を、
 // 揺れ検知カードが最初に出る時に1回だけ読み込み、以後は使い回す(prefectures.jsonは
-// 地図が既に読み込んでおり、loadGeoDataのPromiseを共有するので追加の通信はない)。
+// 地図が既に読み込んでおり、loadBaseGeoDataのPromiseを共有するので追加の通信はない。
+// loadGeoDataを使うと細分区域(約8MB)まで読み込むため使わない)。
 // 観測点IDごとの判定結果もキャッシュする。
 const gridCellSamplesCache = new Map();
 // セル(緯度経度の矩形)を格子状にサンプリングして、各点が属する震央地名の区域を調べる。
@@ -442,7 +443,7 @@ function useShakeEventPlaceName(detections, gridCells = null) {
     let alive = true;
     Promise.all([
       loadEpicenterNamesData().catch((err) => { console.error("震央地名データの読み込みに失敗しました:", err); return null; }),
-      loadGeoData().then((d) => d.prefectures).catch((err) => { console.error("都道府県データの読み込みに失敗しました:", err); return null; }),
+      loadBaseGeoData().then((d) => d.prefectures).catch((err) => { console.error("都道府県データの読み込みに失敗しました:", err); return null; }),
     ]).then(([epicenterNames, prefectures]) => {
       shakePlaceGeoCache = { epicenterNames, prefectures };
       if (alive) setGeo(shakePlaceGeoCache);
