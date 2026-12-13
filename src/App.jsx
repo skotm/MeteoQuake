@@ -2412,6 +2412,8 @@ export default function App() {
   // 起動直後ではなくアイドル時間に先読みする(要件R1)。使う側はデータが無い間も
   // 動作できる作り(海域判定は都道府県データが無ければ陸扱い等)になっている。
   useEffect(() => {
+    // サブウィンドウでは連動シミュレーションをメインから共有するため先読みしない
+    if (SUB_WINDOW) return;
     const cancel = scheduleWhenIdle(() => {
       const geo = simGeoRef.current;
       if (geo.areas || geo.loading) return;
