@@ -2344,6 +2344,9 @@ export default function App() {
     ? [...testQuakes.map(g => g.card), ...simInfoCards, ...baseQuakes].sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0))
     : baseQuakes;
   useEffect(() => {
+    // サブウィンドウでは細分区域(約8MB)を先読みしない。EEW・地震選択時に
+    // 必要になった時点で読み込む(loadGeoDataのオンデマンド経路)。
+    if (SUB_WINDOW) return;
     let cancelled = false;
     // 細分区域(約8MB)の先読みは起動のクリティカルパスから外し、アイドル時間に行う
     // (要件R1)。観測点の区域解決はこのデータが届いてから自動でやり直される。
@@ -2758,6 +2761,16 @@ export default function App() {
     }, 0);
     return () => clearTimeout(timer);
   }, [selectedQuake, stations, areasGeoJSON]);
+
+  // サブウィンドウでは細分区域を先読みしない代わりに、地震選択時に読み込む
+  useEffect(() => {
+    if (!SUB_WINDOW || !selectedQuake || areasGeoJSON) return;
+    let cancelled = false;
+    loadGeoData()
+      .then(({ areas }) => { if (!cancelled) setAreasGeoJSON(areas); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [selectedQuake, areasGeoJSON]);
 
   // 震源(バツ印表示・ズーム用)。複数震源(eqdbのhypocenters)があればその全件、
   // 無ければ従来通り単一のlatitude/longitudeを1件だけの配列にして使う。
