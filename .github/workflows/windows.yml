@@ -30,6 +30,17 @@ jobs:
 
       - run: npm ci
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate PMTiles
+        shell: pwsh
+        run: |
+          pip install -r tools/requirements-pmtiles.txt
+          python tools/make_pmtiles.py public/map/prefectures.json public/map/prefectures.pmtiles prefectures 10
+          python tools/make_pmtiles.py "public/map/細分区域.json" public/map/areas.pmtiles areas 10
+
       - name: Generate icons
         run: npx tauri icon public/icon-512.png
 
