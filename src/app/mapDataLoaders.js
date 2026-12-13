@@ -221,8 +221,10 @@ export function buildMapStyle({ world, prefectures }, mapColors = THEME_TOKENS.d
   return {
     version: 8,
     sources: {
-      world: { type: "geojson", data: world },
-      prefectures: { type: "geojson", data: prefectures },
+      // maxzoomを既定(18)より下げ、深いズーム分のタイル化メモリを抑える。
+      // 表示はmaxzoom以降オーバーズームで拡大されるため見た目は変わらない。
+      world: { type: "geojson", data: world, maxzoom: 12 },
+      prefectures: { type: "geojson", data: prefectures, maxzoom: 12 },
     },
     layers: [
       { id: "bg", type: "background", paint: { "background-color": mapColors.mapBg } },
@@ -253,7 +255,7 @@ export function buildMapStyle({ world, prefectures }, mapColors = THEME_TOKENS.d
 // 挿入位置を指定する。既に追加済みなら何もしない。
 export function addAreasSourceAndLayers(map, areas, beforeId) {
   if (map.getSource("areas")) return false;
-  map.addSource("areas", { type: "geojson", data: areas, promoteId: "code" });
+  map.addSource("areas", { type: "geojson", data: areas, promoteId: "code", maxzoom: 12 });
   map.addLayer({
     // 震度分布(細分区域ごとの塗り分け)。feature-stateが無い区域は透明のまま。
     id: "areas-intensity-fill", type: "fill", source: "areas",
