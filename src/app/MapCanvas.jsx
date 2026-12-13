@@ -496,6 +496,24 @@ export function MapCanvas({
             type: "geojson",
             data: { type: "FeatureCollection", features: [] },
           });
+          // 観測点マーカーの円フォールバック。Windows版(WebView2)で
+          // symbolアイコンが一瞬出て消える不具合への保険で、アイコンが
+          // 描けない場合でも震度色の丸だけは残るようにする。アイコンが
+          // 正常な時はその下に隠れてほぼ見えない。
+          map.addLayer({
+            id: "station-points-circle-fallback",
+            type: "circle",
+            source: "station-points",
+            paint: {
+              "circle-radius": [
+                "interpolate", ["linear"], ["zoom"],
+                4, 4, 7, 8, 9, 11, 11, 16, 14, 24,
+              ],
+              "circle-color": buildEpicenterCircleColorExpr(colorScheme),
+              "circle-stroke-color": "#ffffff",
+              "circle-stroke-width": 1.5,
+            },
+          });
           map.addLayer({
             id: "station-points-symbol",
             type: "symbol",
@@ -530,6 +548,20 @@ export function MapCanvas({
           map.addSource("area-points", {
             type: "geojson",
             data: { type: "FeatureCollection", features: [] },
+          });
+          map.addLayer({
+            id: "area-points-circle-fallback",
+            type: "circle",
+            source: "area-points",
+            paint: {
+              "circle-radius": [
+                "interpolate", ["linear"], ["zoom"],
+                4, 4, 7, 8, 9, 11, 11, 16, 14, 24,
+              ],
+              "circle-color": buildEpicenterCircleColorExpr(colorScheme),
+              "circle-stroke-color": "#ffffff",
+              "circle-stroke-width": 1.5,
+            },
           });
           map.addLayer({
             id: "area-points-symbol",
@@ -892,6 +924,17 @@ export function MapCanvas({
           map.addSource("hypocenter-point", {
             type: "geojson",
             data: { type: "FeatureCollection", features: [] },
+          });
+          map.addLayer({
+            id: "hypocenter-point-circle-fallback",
+            type: "circle",
+            source: "hypocenter-point",
+            paint: {
+              "circle-radius": 9,
+              "circle-color": "#FF453A",
+              "circle-stroke-color": "#ffffff",
+              "circle-stroke-width": 2.5,
+            },
           });
           map.addLayer({
             id: "hypocenter-point-symbol",
@@ -1734,6 +1777,7 @@ export function MapCanvas({
       geometry: { type: "Point", coordinates: [p.longitude, p.latitude] },
       properties: {
         intensityKey: STATION_ICON_KEYS.includes(p.intensityKey) ? p.intensityKey : "0",
+        scaleKey: STATION_ICON_KEYS.includes(p.intensityKey) ? p.intensityKey : "0",
         sortOrder: STATION_ICON_KEYS.indexOf(p.intensityKey),
         name: String(p.addr || "").replace(/[*＊]/g, "").trim(),
         pref: p.pref || "",

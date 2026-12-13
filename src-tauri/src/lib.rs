@@ -324,7 +324,7 @@ async fn open_sub_window(
     .additional_browser_args(
         "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
          --autoplay-policy=no-user-gesture-required \
-         --ignore-gpu-blocklist --enable-gpu-rasterization",
+        ",
     );
     if let Some((x, y)) = sub_window_position(&app, &mode, width, height) {
         builder = builder.position(x, y);
