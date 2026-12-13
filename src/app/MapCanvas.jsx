@@ -924,17 +924,6 @@ export function MapCanvas({
             data: { type: "FeatureCollection", features: [] },
           });
           map.addLayer({
-            id: "hypocenter-point-circle-fallback",
-            type: "circle",
-            source: "hypocenter-point",
-            paint: {
-              "circle-radius": 9,
-              "circle-color": "#FF453A",
-              "circle-stroke-color": "#ffffff",
-              "circle-stroke-width": 2.5,
-            },
-          });
-          map.addLayer({
             id: "hypocenter-point-symbol",
             type: "symbol",
             source: "hypocenter-point",

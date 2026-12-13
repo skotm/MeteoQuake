@@ -136,14 +136,22 @@ test("Worker内のtickの例外はonErrorに渡され、Workerモードのまま
   };
   const pipeline = attachWorkerHandler(port);
   const errors: Error[] = [];
-  const runner = new AnalysisRunner({ useWorker: true, createWorker: () => like, onError: (e) => errors.push(e) });
+  let notifyError!: () => void;
+  const errorArrived = new Promise<void>((resolve) => { notifyError = resolve; });
+  const runner = new AnalysisRunner({ useWorker: true, createWorker: () => like, onError: (e) => { errors.push(e); notifyError(); } });
   runner.setStations(stations, false);
   const real = pipeline.tick.bind(pipeline);
   let failNext = true;
   pipeline.tick = (...args: Parameters<typeof real>) => { if (failNext) { failNext = false; throw new Error("tick failed"); } return real(...args); };
 
   runner.tick(inputAt(0), () => assert.fail("失敗したtickのonResultは呼ばれない"));
-  await new Promise((r) => setTimeout(r, 50));
+  // 固定時間待つのではなく、onErrorが実際に呼ばれるまで待つ。
+  // 全件実行時は他テストの同期処理でイベントループが50ms以上塞がれることがあり、
+  // setTimeoutがsetImmediateより先に発火して、エラー未着のまま判定してしまう(既知のフレーク)。
+  await Promise.race([
+    errorArrived,
+    new Promise<never>((_resolve, reject) => { const t = setTimeout(() => reject(new Error("onErrorが10秒以内に呼ばれなかった")), 10_000); t.unref(); }),
+  ]);
   assert.equal(errors.length, 1);
   assert.match(errors[0].message, /tick failed/);
   assert.equal(runner.getMode(), "worker");
