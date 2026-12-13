@@ -130,6 +130,15 @@ export function loadBaseGeoData() {
   return baseGeoDataPromise;
 }
 
+// 都道府県データだけを読み込む(サブウィンドウ用。世界地図は読まない)。
+let prefecturesDataPromise = null;
+export function loadPrefecturesData() {
+  if (prefecturesDataPromise) return prefecturesDataPromise;
+  prefecturesDataPromise = cachedFetchJSON(`${import.meta.env.BASE_URL}map/prefectures.json`)
+    .then((prefectures) => ({ world: null, prefectures }));
+  return prefecturesDataPromise;
+}
+
 // 細分区域データ(細分区域.json)だけを読み込む。初回に必要になった時点で呼ばれる。
 let areasGeoDataPromise = null;
 export function loadAreasGeoData() {
@@ -223,19 +232,22 @@ export function buildMapStyle({ world, prefectures }, mapColors = THEME_TOKENS.d
     sources: {
       // maxzoomを既定(18)より下げ、深いズーム分のタイル化メモリを抑える。
       // 表示はmaxzoom以降オーバーズームで拡大されるため見た目は変わらない。
-      world: { type: "geojson", data: world, maxzoom: 12 },
+      // worldがnullの場合は世界地図を含めない(サブウィンドウの日本周辺のみ表示)。
+      ...(world ? { world: { type: "geojson", data: world, maxzoom: 12 } } : {}),
       prefectures: { type: "geojson", data: prefectures, maxzoom: 12 },
     },
     layers: [
       { id: "bg", type: "background", paint: { "background-color": mapColors.mapBg } },
-      {
-        id: "world-fill", type: "fill", source: "world",
-        paint: { "fill-color": mapColors.mapWorldFill },
-      },
-      {
-        id: "world-line", type: "line", source: "world",
-        paint: { "line-color": mapColors.mapWorldLine, "line-width": 0.5 },
-      },
+      ...(world ? [
+        {
+          id: "world-fill", type: "fill", source: "world",
+          paint: { "fill-color": mapColors.mapWorldFill },
+        },
+        {
+          id: "world-line", type: "line", source: "world",
+          paint: { "line-color": mapColors.mapWorldLine, "line-width": 0.5 },
+        },
+      ] : []),
       {
         id: "prefectures-fill", type: "fill", source: "prefectures",
         paint: { "fill-color": mapColors.mapPrefFill },

@@ -15,7 +15,7 @@ import { ShakeCameraFollower, SHAKE_RESUME_MS } from "./shakeCameraFollow";
 import { DEFAULT_CAMERA_SETTINGS } from "./settingsStorage";
 import { EMPTY_REALTIME_VALUES, QUAKE_COLOR_SCHEMES, QuakeColorSchemeContext, getLongPeriodStyleFromScheme, intensityValueToKey, replayJmaSubthresholdColor } from "./colorSchemes";
 import { ThemeContext } from "./theme";
-import { addAreasSourceAndLayers, buildMapStyle, loadAreasGeoData, loadBaseGeoData, loadEpicenterNamesData, loadFaultsData, loadMapLibre, loadPlateBoundariesData, loadTsunamiAreasData } from "./mapDataLoaders";
+import { addAreasSourceAndLayers, buildMapStyle, loadAreasGeoData, loadBaseGeoData, loadEpicenterNamesData, loadFaultsData, loadMapLibre, loadPrefecturesData, loadPlateBoundariesData, loadTsunamiAreasData } from "./mapDataLoaders";
 import { BOUNDARY_LINE_COLORS, EEW_FILL_LEGEND_ORDER, INTENSITY_LABEL, STATION_ICON_BASE_RADIUS, STATION_ICON_KEYS, getBoundaryHaloColor, registerAreaIcons, registerStationIcons } from "./stationIcons";
 import { EST_INTENSITY_MIN_INTENSITY_KEYS, QUAKE_INTENSITY_RANK, buildEpicenterCircleColorExpr, buildEpicenterCircleStrokeColorExpr, buildEstIntensityFillColorExpr, buildEstIntensityFillFeatures, buildEstIntensityGridFromImage, buildEstIntensityLineCoords, fetchEstimatedIntensityMatch, loadImageElement, meshCodeToBounds, offsetMeshCode } from "./estIntensity";
 import { EPICENTER_LABEL_CANVAS_SCALE, buildDetectedStationIdSet, buildEpicenterEstimateFeatures, buildTrueEpicenterFeatures, drawEpicenterLabelCanvas, updateEpicenterEstimateLabels } from "./shakeMapLayers";
@@ -334,7 +334,7 @@ export function MapCanvas({
 
     // 地図の土台(国境・都道府県)だけを待って初期化する。細分区域(約8MB)は
     // 震度塗りで初めて必要になった時点で遅延追加する(要件R1)。
-    Promise.all([loadMapLibre(), loadBaseGeoData()])
+    Promise.all([loadMapLibre(), lightweightRef.current ? loadPrefecturesData() : loadBaseGeoData()])
       .then(([maplibregl, geo]) => {
         if (cancelled || !containerRef.current) return;
         registerNowcastProtocol(maplibregl);
@@ -349,6 +349,8 @@ export function MapCanvas({
             style: buildMapStyle(geo, themeTokensRef.current),
             center: [138.0, 38.0], // 日本全体が収まる中心付近
             zoom: 4.5,
+            // サブウィンドウは日本周辺のみ表示し、世界地図データを持たない
+            ...(lightweightRef.current ? { maxBounds: [[118, 18], [158, 48]], minZoom: 3.5 } : {}),
             maxZoom: maxZoomRef.current,
             pitch: 0,
             // 軽量化: タイルキャッシュ上限と描画解像度を絞る。
