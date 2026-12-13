@@ -3944,11 +3944,17 @@ export function MapCanvas({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || status !== "ready") return;
-    map.setPaintProperty("bg", "background-color", themeTokens.mapBg);
-    map.setPaintProperty("world-fill", "fill-color", themeTokens.mapWorldFill);
-    map.setPaintProperty("world-line", "line-color", themeTokens.mapWorldLine);
-    map.setPaintProperty("prefectures-fill", "fill-color", themeTokens.mapPrefFill);
-    map.setPaintProperty("prefectures-line", "line-color", themeTokens.mapPrefLine);
+    // サブウィンドウは世界地図を持たないためworld-fill/world-lineが無い。
+    // 存在しないレイヤーへのsetPaintPropertyは例外になり、地図全体が
+    // エラー表示になってしまうので、必ず存在確認してから塗り替える。
+    const paintIfExists = (layerId, property, value) => {
+      if (map.getLayer(layerId)) map.setPaintProperty(layerId, property, value);
+    };
+    paintIfExists("bg", "background-color", themeTokens.mapBg);
+    paintIfExists("world-fill", "fill-color", themeTokens.mapWorldFill);
+    paintIfExists("world-line", "line-color", themeTokens.mapWorldLine);
+    paintIfExists("prefectures-fill", "fill-color", themeTokens.mapPrefFill);
+    paintIfExists("prefectures-line", "line-color", themeTokens.mapPrefLine);
   }, [themeTokens, status]);
 
   // 断層・プレート境界の「枠内の色」を、設定で選んだ色に合わせて塗り替える。

@@ -84,23 +84,7 @@ function scheduleWhenIdle(fn, timeoutMs = 3000) {
 /* ─────────────────────────────────────────────────────
    APP ROOT
    ───────────────────────────────────────────────────── */
-export default function App() {
-  // 利用規約等の同意状態。localStorageに保存し、3文書のいずれかのバージョンが
-  // 現行(TERMS_VERSION等)と異なる(=未同意、または文書更新後の未再同意)場合は
-  // isConsentUpToDateがfalseになり、下のreturnでConsentGateを全画面表示する。
-  const [consent, setConsent] = useState(loadStoredConsent);
-  function handleAgreeConsent(nextConsent) {
-    setConsent(nextConsent);
-    saveConsent(nextConsent);
-  }
-
-  // アプリを開いたタイミングで、利用規約等の3文書をすぐにメモリキャッシュしておく
-  // (loadMarkdownFile自体が「一度取得したら使い回す」ため、ここでは結果を
-  // 使わずキックするだけでよい)。ConsentGateでのタブ切り替えや、後で設定画面
-  // から読み返す際に、待たされず即表示できるようにするための先読み。
-  useEffect(() => {
-    CONSENT_DOCS.forEach(doc => { loadMarkdownFile(doc.fileName).catch(() => {}); });
-  }, []);
+function AppMain({ consent, onAgreeConsent }) {
 
   const [activeNav, setActiveNav] = useState("quake");
   // 地震タブの表示。"realtime"(強震モニタ・緊急地震速報・地震リスト) | "search"(地震検索)。
@@ -3708,7 +3692,7 @@ export default function App() {
       )}
 
       {!isConsentUpToDate(consent) && (
-        <ConsentGate storedConsent={consent} onAgree={handleAgreeConsent}/>
+        <ConsentGate storedConsent={consent} onAgree={onAgreeConsent}/>
       )}
 
       {displayAreaEditing && (
@@ -4688,4 +4672,40 @@ export default function App() {
     </GlassOpaqueContext.Provider>
     </ThemeContext.Provider>
   );
+}
+
+/* ─────────────────────────────────────────────────────
+   APP WRAPPER
+   Windows版(Tauri)では、規約への同意が済むまで本体(AppMain)を
+   マウントしない。以前は同意画面の裏で地図・各種フィードまで起動して
+   おり、同意画面の時点でも重く、メモリも本体並みに使っていた。
+   Web版は従来どおり本体の上に同意画面を重ねる。
+   ───────────────────────────────────────────────────── */
+export default function App() {
+  const [consent, setConsent] = useState(loadStoredConsent);
+  const themeModePref = loadStoredThemeModePref();
+  const systemThemeMode = useSystemThemeMode();
+  const themeMode = themeModePref === "system" ? systemThemeMode : themeModePref;
+  const tokens = THEME_TOKENS[themeMode] || THEME_TOKENS.dark;
+
+  function handleAgreeConsent(nextConsent) {
+    setConsent(nextConsent);
+    saveConsent(nextConsent);
+  }
+
+  // 同意文書は先読みしておく(タブ切り替え・設定画面での再読を待たせない)。
+  useEffect(() => {
+    CONSENT_DOCS.forEach(doc => { loadMarkdownFile(doc.fileName).catch(() => {}); });
+  }, []);
+
+  if (isTauri() && !isConsentUpToDate(consent)) {
+    return (
+      <ThemeContext.Provider value={{ tokens, mode: themeMode }}>
+        <GlobalStyles tokens={tokens}/>
+        <ConsentGate storedConsent={consent} onAgree={handleAgreeConsent}/>
+      </ThemeContext.Provider>
+    );
+  }
+
+  return <AppMain consent={consent} onAgreeConsent={handleAgreeConsent}/>;
 }
