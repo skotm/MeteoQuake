@@ -13,6 +13,8 @@ const RETRY_DELAYS_MS = [600, 1500]; // 通信失敗・5xx時(最大3回試行)
 const NOT_FOUND_RETRY_MS = 1000;     // 404は1回だけ再確認
 const FAIL_WINDOW_MS = 60 * 1000;    // 「失敗」として表示に数える期間
 
+const NEG_CACHE_MAX = 1024;
+const FAILED_AT_MAX = 1024;
 const negCache = new Map(); // url -> expiresAt
 const failedAt = new Map(); // url -> 失敗した時刻(表示用)
 let active = 0;
@@ -29,6 +31,17 @@ function abortError() {
 
 function pruneFailed(now = Date.now()) {
   for (const [u, t] of failedAt) if (now - t > FAIL_WINDOW_MS) failedAt.delete(u);
+  while (failedAt.size > FAILED_AT_MAX) failedAt.delete(failedAt.keys().next().value);
+}
+
+// 404/失敗の記憶はURL単位で増える。期限切れは同じURLを再訪しないと消えないため、
+// 書き込み時に掃除し、件数にも上限を付けて長時間使用で溜まり続けないようにする。
+function setNegCache(url, expiresAt) {
+  const now = Date.now();
+  for (const [u, exp] of negCache) if (exp <= now) negCache.delete(u);
+  negCache.delete(url);
+  negCache.set(url, expiresAt);
+  while (negCache.size > NEG_CACHE_MAX) negCache.delete(negCache.keys().next().value);
 }
 
 let lastSnapshot = { pending: 0, failed: 0 };
@@ -137,7 +150,7 @@ export async function fetchTileBlob(url, signal) {
       if (r.status === 404) {
         // 配信遅延の可能性があるので1回だけ再確認し、それでも404なら短期だけ記憶する
         if (i === 0) { await sleep(NOT_FOUND_RETRY_MS, signal); continue; }
-        negCache.set(url, Date.now() + NEG_TTL_MS);
+        setNegCache(url, Date.now() + NEG_TTL_MS);
         return null; // 404は「データなし」の正常系もあるので失敗表示には数えない
       }
       lastFail = r.status ? `HTTP ${r.status}` : r.error;
@@ -146,7 +159,7 @@ export async function fetchTileBlob(url, signal) {
       if (i < RETRY_DELAYS_MS.length) await sleep(RETRY_DELAYS_MS[i], signal);
     }
     failedAt.set(url, Date.now());
-    negCache.set(url, Date.now() + 5000); // 失敗直後の連打だけ避ける
+    setNegCache(url, Date.now() + 5000); // 失敗直後の連打だけ避ける
     console.warn(`[タイル] 取得失敗(${lastFail}): ${url}`);
     return null;
   }, signal);
@@ -318,12 +331,22 @@ export function shouldSkipTile(tileUrl, z, x, y) {
    (機能のON/OFF連打や、複数パネルからの同時取得で同じ一覧を何度も取らないため)。
    失敗した場合はキャッシュに残さない。タイムアウト付き。
    ───────────────────────────────────────────────────── */
-const jsonCache = new Map(); // url -> { at, promise }
+const JSON_CACHE_MAX = 128;
+const jsonCache = new Map(); // url -> { at, expiresAt, promise }
 export const JSON_TTL_MS = 60 * 1000;
 
+function pruneJsonCache(now = Date.now()) {
+  for (const [u, entry] of jsonCache) {
+    if (entry.expiresAt != null && entry.expiresAt <= now) jsonCache.delete(u);
+  }
+  while (jsonCache.size > JSON_CACHE_MAX) jsonCache.delete(jsonCache.keys().next().value);
+}
+
 export function fetchJsonShared(url, { ttl = JSON_TTL_MS, timeoutMs = ATTEMPT_TIMEOUT_MS } = {}) {
+  const now = Date.now();
+  pruneJsonCache(now);
   const cur = jsonCache.get(url);
-  if (cur && Date.now() - cur.at < ttl) return cur.promise;
+  if (cur && now - cur.at < ttl && now < cur.expiresAt) return cur.promise;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const promise = fetch(url, { cache: "no-store", signal: ctrl.signal })
@@ -332,8 +355,10 @@ export function fetchJsonShared(url, { ttl = JSON_TTL_MS, timeoutMs = ATTEMPT_TI
       return res.json();
     })
     .finally(() => clearTimeout(timer));
-  const entry = { at: Date.now(), promise };
+  const entry = { at: now, expiresAt: now + ttl, promise };
+  jsonCache.delete(url);
   jsonCache.set(url, entry);
+  pruneJsonCache(now);
   promise.catch(() => { if (jsonCache.get(url) === entry) jsonCache.delete(url); });
   return promise;
 }

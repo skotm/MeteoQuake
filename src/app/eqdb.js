@@ -158,12 +158,23 @@ async function fetchEqdbEvent(id) {
    一覧をタップして選択する時にも同じデータをそのまま使い回せるようにする
    (二重に同じ地震を取得しないため)。
    ───────────────────────────────────────────────────── */
+const EQDB_EVENT_DETAIL_CACHE_MAX = 300;
 const eqdbEventDetailCache = new Map();
 
 export async function fetchEqdbEventCached(id) {
-  if (eqdbEventDetailCache.has(id)) return eqdbEventDetailCache.get(id);
+  if (eqdbEventDetailCache.has(id)) {
+    const detail = eqdbEventDetailCache.get(id);
+    eqdbEventDetailCache.delete(id);
+    eqdbEventDetailCache.set(id, detail); // LRU更新
+    return detail;
+  }
   const detail = await fetchEqdbEvent(id);
-  if (detail) eqdbEventDetailCache.set(id, detail);
+  if (detail) {
+    eqdbEventDetailCache.set(id, detail);
+    while (eqdbEventDetailCache.size > EQDB_EVENT_DETAIL_CACHE_MAX) {
+      eqdbEventDetailCache.delete(eqdbEventDetailCache.keys().next().value);
+    }
+  }
   return detail;
 }
 

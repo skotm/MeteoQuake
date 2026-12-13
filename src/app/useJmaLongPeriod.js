@@ -12,9 +12,17 @@ const EMPTY = new Map();
 const MAX_PARALLEL = 3;
 let listPromise = null;
 let loggedSummary = false;
+const EVENT_CACHE_MAX = 200;
+const MINUTE_OF_EVENT_MAX = 500;
 const eventCache = new Map(); // eventId -> LongPeriodEvent | null(取得済みで階級なし/失敗)
 const minuteOfEvent = new Map(); // eventId -> 一覧に表示されている発生日時(分)のキー
 const inflight = new Set();
+
+function setBounded(map, key, value, max) {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > max) map.delete(map.keys().next().value);
+}
 
 function loadList() {
   if (!listPromise) {
@@ -36,11 +44,11 @@ async function loadEvent(eventId) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const ev = parseJmaLevelCsv(decodeCsvBytes(await res.arrayBuffer()), eventId);
     const mk = minuteOfEvent.get(eventId);
-    eventCache.set(eventId, ev && mk ? { ...ev, originMinuteKey: mk } : ev);
+    setBounded(eventCache, eventId, ev && mk ? { ...ev, originMinuteKey: mk } : ev, EVENT_CACHE_MAX);
     console.info(`[気象庁 長周期] level.csv ${eventId}: ${ev ? `最大階級${ev.maxLg}・地域${ev.areas.length}件・市区町村${ev.cities.length}件` : "階級1以上なし/列を読み取れず"}`);
   } catch (err) {
     console.warn("気象庁の長周期地震動階級(level.csv)の取得に失敗:", eventId, err);
-    eventCache.set(eventId, null);
+    setBounded(eventCache, eventId, null, EVENT_CACHE_MAX);
   }
 }
 
@@ -59,7 +67,6 @@ export function useJmaLongPeriod(cards, enabled, skipMinuteKeys) {
         // 一覧に発生日時が読み取れなかった行だけ、eventIdの分で代用する。
         const k = minuteKey ?? eventIdMinuteKey(id);
         if (!k) continue;
-        minuteOfEvent.set(id, k);
         if (!byMinute.has(k)) byMinute.set(k, []);
         byMinute.get(k).push(id);
       }
@@ -67,7 +74,13 @@ export function useJmaLongPeriod(cards, enabled, skipMinuteKeys) {
       for (const c of cards) {
         const k = cardMinuteKey(c.time);
         if (!k || skipMinuteKeys?.has(k)) continue;
-        for (const id of byMinute.get(k) ?? []) if (!eventCache.has(id) && !inflight.has(id)) want.add(id);
+        for (const id of byMinute.get(k) ?? []) {
+          // 実際に取得するeventだけ発生分を覚える(一覧全件を保持しない)。
+          if (!eventCache.has(id) && !inflight.has(id)) {
+            want.add(id);
+            setBounded(minuteOfEvent, id, k, MINUTE_OF_EVENT_MAX);
+          }
+        }
       }
       const queue = [...want];
       const matched = cards.filter((c) => byMinute.has(cardMinuteKey(c.time))).length;

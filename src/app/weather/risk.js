@@ -108,6 +108,7 @@ export function registerRiskProtocol(maplibregl) {
     const ctx = canvas.getContext("2d");
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(bitmap, cropQuadrant.qx * 128, cropQuadrant.qy * 128, 128, 128, 0, 0, 256, 256);
+    bitmap.close?.(); // デコード済み画像をGC任せにせず即解放する
     const outBlob = await canvas.convertToBlob({ type: "image/png" });
     return { data: await outBlob.arrayBuffer() };
   });

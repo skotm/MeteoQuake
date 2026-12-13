@@ -30,6 +30,7 @@ import { buildTsunamiAreaColorExpr } from "./tsunamiData";
 import { TSUNAMI_ICON_BORDER, tsunamiBarWidthForZoom, tsunamiStationIconId } from "./mapIcons";
 import { Glass } from "./glass";
 import { DISPLAY_TYPE_GROUPS, displayTypeChipLabel, parseDisplayType } from "./displayTypes";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
 
 const EMPTY_LP_AREAS = [];
@@ -42,7 +43,9 @@ const EMPTY_LP_AREAS = [];
 // 気象レイヤー(コマごとにsource+layerを持つ)の保持数の上限。長時間コマ送りを
 // 続けるとキャッシュ済みコマがメモリに溜まり続けるため、表示中・先読み対象以外の
 // 古い(=先に追加された)コマから外す。外したコマに戻る時は再取得になる。
-const FRAME_LAYER_CAP = 8;
+// 現在のコマ+前後1コマの先読み+直前1コマで足りるため4に絞る
+// (各コマがsourceごとのタイルキャッシュを持つので、枚数がそのままメモリに効く)。
+const FRAME_LAYER_CAP = 4;
 function enforceFrameCap(map, prefix, keepKeys, cap) {
   try {
     const sources = Object.keys(map.getStyle()?.sources || {})
@@ -59,6 +62,33 @@ function enforceFrameCap(map, prefix, keepKeys, cap) {
       over--;
     }
   } catch { /* ignore */ }
+}
+
+// Windows版のメモリ増加切り分け用。JSヒープとMapLibreの保持タイル数を
+// diag.logへ定期的に残す(Tauri環境のみ)。タスクマネージャーの
+// ワーキングセットだけでは、ヒープ肥大かタイルキャッシュ蓄積か分からないため。
+// 地図移動で1分未満に増えた実測があるため、間隔は10秒+移動終了時(5秒間引き)。
+function logMapMemoryDiag(map, lightweight) {
+  if (!isTauri()) return;
+  try {
+    const mem = performance.memory;
+    const style = map.getStyle?.() || {};
+    const caches = map.style?.sourceCaches || {};
+    const tileCounts = Object.entries(caches)
+      .map(([id, cache]) => [id, Object.keys(cache?._tiles || {}).length])
+      .filter(([, n]) => n > 0)
+      .sort((a, b) => b[1] - a[1]);
+    const totalTiles = tileCounts.reduce((sum, [, n]) => sum + n, 0);
+    const topTiles = tileCounts.slice(0, 8).map(([id, n]) => `${id}:${n}`).join(",");
+    const canvas = map.getCanvas?.();
+    const heap = mem
+      ? `heapUsedMB=${(mem.usedJSHeapSize / 1048576).toFixed(1)} heapTotalMB=${(mem.totalJSHeapSize / 1048576).toFixed(1)}`
+      : "heap=n/a";
+    const zoom = typeof map.getZoom === "function" ? map.getZoom().toFixed(2) : "?";
+    void invoke("diag_log", {
+      message: `[memory] window=${lightweight ? "sub" : "main"} ${heap} sources=${Object.keys(style.sources || {}).length} layers=${(style.layers || []).length} tiles=${totalTiles} topTiles=${topTiles || "-"} canvas=${canvas?.width || 0}x${canvas?.height || 0} zoom=${zoom} hidden=${document.hidden}`,
+    }).catch(() => {});
+  } catch { /* 診断ログの失敗で地図を止めない */ }
 }
 
 // 観測点チップの2行目。「震度5弱 ・ 東京都 千代田区」の形。
@@ -331,6 +361,7 @@ export function MapCanvas({
 
   useEffect(() => {
     let cancelled = false;
+    let memoryDiagTimer = null;
 
     // 地図の土台(国境・都道府県)だけを待って初期化する。細分区域(約8MB)は
     // 震度塗りで初めて必要になった時点で遅延追加する(要件R1)。
@@ -354,8 +385,12 @@ export function MapCanvas({
             maxZoom: maxZoomRef.current,
             pitch: 0,
             // 軽量化: タイルキャッシュ上限と描画解像度を絞る。
+            // maxTileCacheSizeは地図全体ではなくsourceごとの上限で、
+            // sourceは30前後あるため、60だと合計では最大1,800枚級になる。
+            // 地図を動かすと1分未満で約500MB→962MBまで増えた実測があるため、
+            // 表示中タイル+少しの戻り分だけ残す水準まで絞る。
             // サブウィンドウは窓ごとに地図を持つため特に絞る。
-            maxTileCacheSize: lightweightRef.current ? 40 : 60,
+            maxTileCacheSize: lightweightRef.current ? 8 : 12,
             pixelRatio: Math.min(window.devicePixelRatio || 1, lightweightRef.current ? 1.25 : 1.5),
             fadeDuration: 0,
             attributionControl: false,
@@ -1725,6 +1760,20 @@ export function MapCanvas({
 
           setStatus("ready");
           if (onReady) onReady(map);
+          if (isTauri() && !memoryDiagTimer) {
+            let lastMemoryDiagAt = 0;
+            const logMemoryDiag = () => {
+              lastMemoryDiagAt = Date.now();
+              logMapMemoryDiag(map, lightweightRef.current);
+            };
+            logMemoryDiag();
+            memoryDiagTimer = setInterval(() => {
+              if (!cancelled && mapRef.current === map) logMemoryDiag();
+            }, 10 * 1000);
+            map.on("moveend", () => {
+              if (!cancelled && mapRef.current === map && Date.now() - lastMemoryDiagAt >= 5000) logMemoryDiag();
+            });
+          }
         });
 
         map.on("error", (e) => {
@@ -1745,6 +1794,7 @@ export function MapCanvas({
 
     return () => {
       cancelled = true;
+      if (memoryDiagTimer) clearInterval(memoryDiagTimer);
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
