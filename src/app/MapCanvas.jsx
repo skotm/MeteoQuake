@@ -617,6 +617,7 @@ export function MapCanvas({
 
           map.addSource("plate-boundaries", {
             type: "geojson",
+            maxzoom: 12,
             data: { type: "FeatureCollection", features: [] },
           });
           map.addLayer({
@@ -636,6 +637,7 @@ export function MapCanvas({
 
           map.addSource("faults", {
             type: "geojson",
+            maxzoom: 12,
             data: { type: "FeatureCollection", features: [] },
           });
           map.addLayer({
@@ -658,6 +660,7 @@ export function MapCanvas({
           // ここでは空のソースだけ用意しておく(下方のuseEffect参照)。
           map.addSource("tsunami-areas", {
             type: "geojson",
+            maxzoom: 12,
             data: { type: "FeatureCollection", features: [] },
           });
           map.addLayer({
@@ -691,6 +694,7 @@ export function MapCanvas({
           // 1回だけ読み込んで流し込む(下方の専用useEffect参照)。色はfeature-stateで持たせる。
           map.addSource("quake-cities", {
             type: "geojson",
+            maxzoom: 12,
             data: { type: "FeatureCollection", features: [] },
             promoteId: "regioncode",
           });
@@ -719,6 +723,7 @@ export function MapCanvas({
           // 空のソースだけ用意する(下方の専用useEffect参照)。
           map.addSource("warning-areas", {
             type: "geojson",
+            maxzoom: 12,
             data: { type: "FeatureCollection", features: [] },
           });
           map.addLayer({
