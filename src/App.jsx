@@ -2347,9 +2347,9 @@ export default function App() {
     return () => { cancelled = true; };
   }, []);
 
-  // JMA2001走時表(震源推定、実験的機能)も起動時に一度だけ取得する。
+  // JMA2001走時表(震源推定とP波/S波の予報円)も起動時に一度だけ取得する。
   // ファイルが無い(scripts/build-jma-travel-time.mjsを実行していない)場合は
-  // 404になるが、epicenterEstimation.ts側が自動的に従来の定速モデルに
+  // 404になるが、epicenterEstimation.ts側も予報円も自動的に従来の定速モデルに
   // フォールバックするため、エラーはログに出すだけで動作は継続する。
   useEffect(() => {
     let cancelled = false;
