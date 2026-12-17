@@ -9,6 +9,7 @@ import { useRef, useState, useContext, useEffect } from "react";
 import { AnalysisRunner, shouldUseAnalysisWorker } from "../analysis/analysisRunner";
 import { AreaFillCoordinator } from "./areaFillState";
 import { P_WAVE_SPEED_KM_S as EPICENTER_ESTIMATE_P_WAVE_SPEED_KM_S, S_WAVE_SPEED_KM_S as EPICENTER_ESTIMATE_S_WAVE_SPEED_KM_S } from "../engines/shakeTestSimulation";
+import { getJmaTravelTimeTable, waveRadiusKmForElapsedSec } from "../engines/jmaTravelTime";
 import { pickEewsToFocus } from "../eewCameraFocus";
 import { focusMapOnPoints, getFloatingInsets } from "./mapFocus";
 import { ShakeCameraFollower, SHAKE_RESUME_MS } from "./shakeCameraFollow";
@@ -32,6 +33,16 @@ import { Glass } from "./glass";
 
 
 const EMPTY_LP_AREAS = [];
+
+// P波/S波の予報円(EEW・震源推定とも)の半径。JMA2001走時表が読み込まれて
+// いれば逆引きで求める(震源推定・シミュレーションの到達時刻と同じ物理)。
+// 定速モデルは遠方・深発で円が遅れて見えるため、表が無い間だけの
+// フォールバックとして残す(深さ不明時は従来どおり10kmとみなす)。
+function waveCircleRadiusKm(elapsedSec, depthKm, phase, fallbackSpeedKmS) {
+  const depth = depthKm != null && depthKm >= 0 ? depthKm : 10;
+  const radiusKm = waveRadiusKmForElapsedSec(getJmaTravelTimeTable(), depth, elapsedSec, phase);
+  return radiusKm ?? eewWaveSurfaceRadiusKm(elapsedSec, depth, fallbackSpeedKmS);
+}
 
 /* ─────────────────────────────────────────────────────
    MAP CANVAS — MapLibre GL JS(描画エンジン) + ローカルGeoJSON(データ)
@@ -1001,10 +1012,10 @@ export function MapCanvas({
 
           // 震源推定(epicenterEstimation.ts、実験的機能)のP波・S波到達円。
           // estimateEpicenter()が既に算出しているoriginTime(発生時刻)を基準に、
-          // shakeTestSimulation.tsと同じ固定P/S波速度モデルで地表の到達円を
-          // 描く(震源推定の走時計算=着未着法の物理モデルと一致させるため、
-          // EEW用のeewWaveSurfaceRadiusKmが使う簡易値とは別に、こちらの速度
-          // 定数を使う)。データは下方のuseEffectがrequestAnimationFrameで
+          // JMA2001走時表の逆引きで地表の到達円を描く(震源推定の走時計算=
+          // 着未着法の物理モデルと一致させるため。EEWの円も同じで、走時表が
+          // 読めていない間だけ各々の定速にフォールバックする)。データは
+          // 下方のuseEffectがrequestAnimationFrameで
           // 頻繁にsetDataする(EEWのP波/S波円と同じ設計)ため、ここでは空の
           // ソースを用意するだけでよい。
           // 震源推定マーカー(epicenter-estimates-layer)より前に追加し、
@@ -2304,8 +2315,8 @@ export function MapCanvas({
             ? clock.ms + (view.playing ? (Date.now() - clock.wallMs) * view.speed : 0)
             : Date.now();
           const elapsedSec = (nowMs - originMs) / 1000;
-          const pRadiusKm = eewWaveSurfaceRadiusKm(elapsedSec, eew.depth, EEW_P_WAVE_SPEED_KM_S);
-          const sRadiusKm = eewWaveSurfaceRadiusKm(elapsedSec, eew.depth, EEW_S_WAVE_SPEED_KM_S);
+          const pRadiusKm = waveCircleRadiusKm(elapsedSec, eew.depth, "p", EEW_P_WAVE_SPEED_KM_S);
+          const sRadiusKm = waveCircleRadiusKm(elapsedSec, eew.depth, "s", EEW_S_WAVE_SPEED_KM_S);
           const pRing = eewCirclePolygon(eew.latitude, eew.longitude, pRadiusKm);
           if (pRing) pFeatures.push({ type: "Feature", geometry: { type: "Polygon", coordinates: [pRing] }, properties: { isSim: !!eew.isSimulation } });
           const sRing = eewCirclePolygon(eew.latitude, eew.longitude, sRadiusKm);
@@ -2370,8 +2381,8 @@ export function MapCanvas({
           for (const result of estimates.values()) {
             if (!result || result.lat == null || result.lon == null || result.originTime == null) continue;
             const elapsedSec = ((now - result.originTime) * speedMultiplier) / 1000;
-            const pRadiusKm = eewWaveSurfaceRadiusKm(elapsedSec, result.depthKm, EPICENTER_ESTIMATE_P_WAVE_SPEED_KM_S);
-            const sRadiusKm = eewWaveSurfaceRadiusKm(elapsedSec, result.depthKm, EPICENTER_ESTIMATE_S_WAVE_SPEED_KM_S);
+            const pRadiusKm = waveCircleRadiusKm(elapsedSec, result.depthKm, "p", EPICENTER_ESTIMATE_P_WAVE_SPEED_KM_S);
+            const sRadiusKm = waveCircleRadiusKm(elapsedSec, result.depthKm, "s", EPICENTER_ESTIMATE_S_WAVE_SPEED_KM_S);
             const pRing = eewCirclePolygon(result.lat, result.lon, pRadiusKm);
             if (pRing) pFeatures.push({ type: "Feature", geometry: { type: "Polygon", coordinates: [pRing] }, properties: {} });
             const sRing = eewCirclePolygon(result.lat, result.lon, sRadiusKm);
