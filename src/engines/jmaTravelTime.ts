@@ -207,6 +207,49 @@ export function lookupJmaPTimeSec(table: JmaTravelTimeTable | null, distanceKm: 
   return bilerp(pTimesSec, distances.length, brLo, brHi, xLo, xHi, tx, brT);
 }
 
+/**
+ * 発生からの経過秒・深さから、P波/S波が地表で到達している震央距離(km)を
+ * 走時表の逆引きで求める(予報円の半径用)。lookupJmaTravelTimeの逆関数で、
+ * 走時は震央距離に対して単調増加なので二分探索で解ける。
+ * 定速モデル(斜距離=速度×経過秒)との違いは、遠方・深発で効く: 実際の
+ * 見かけ速度は距離・深さとともに上がるため、定速の円は遠方ほど・深いほど
+ * 遅れて見える(深さ70km・30秒後でP波円は定速166kmに対し走時表204km)。
+ * まだ地表に届いていない(震央距離0でも走時が経過秒を超える)場合は0、
+ * 表の最大震央距離でも届いている場合はその最大値を返す。
+ * tableが無い・表の穴で引けない場合はnull(呼び出し側で定速にフォールバック)。
+ */
+export function waveRadiusKmForElapsedSec(
+  table: JmaTravelTimeTable | null,
+  depthKm: number,
+  elapsedSec: number,
+  phase: "p" | "s"
+): number | null {
+  if (!table || table.distances.length === 0 || table.depths.length === 0) return null;
+  if (!(elapsedSec > 0)) return 0;
+  const timeAt = (distanceKm: number): number | null => {
+    const r = lookupJmaTravelTime(table, distanceKm, depthKm);
+    if (!r) return null;
+    return phase === "p" ? r.pTimeSec : r.sTimeSec;
+  };
+  const t0 = timeAt(0);
+  if (t0 == null) return null;
+  if (t0 > elapsedSec) return 0;
+  const maxDistanceKm = table.distances[table.distances.length - 1];
+  const tMax = timeAt(maxDistanceKm);
+  if (tMax == null) return null;
+  if (tMax <= elapsedSec) return maxDistanceKm;
+  let lo = 0;
+  let hi = maxDistanceKm;
+  // 2000kmを2^-24 ≒ 0.0001kmまで詰める。予報円は180ms間引きで数件しか
+  // 引かないため、この回数でも負荷にはならない。
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    const t = timeAt(mid);
+    if (t == null) return null;
+    if (t <= elapsedSec) lo = mid; else hi = mid;
+  }
+  return lo;
+}
 
 // 実行中のアプリ全体で共有する、読み込み済みテーブル(モジュール変数)。
 // App起動時に一度だけpublic/配下のJSONをfetchしてsetJmaTravelTimeTable()を

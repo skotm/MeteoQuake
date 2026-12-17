@@ -2425,13 +2425,13 @@ function AppMain({ consent, onAgreeConsent }) {
     return () => { cancelled = true; };
   }, []);
 
-  // JMA2001走時表(震源推定、実験的機能)も起動時に一度だけ取得する。
+  // JMA2001走時表(震源推定とP波/S波の予報円)も起動時に一度だけ取得する。
   // ファイルが無い(scripts/build-jma-travel-time.mjsを実行していない)場合は
-  // 404になるが、epicenterEstimation.ts側が自動的に従来の定速モデルに
+  // 404になるが、epicenterEstimation.ts側も予報円も自動的に従来の定速モデルに
   // フォールバックするため、エラーはログに出すだけで動作は継続する。
+  // サブウィンドウでも読む: 検知・推定はメインから共有するが、予報円の半径は
+  // 各ウィンドウのMapCanvasが走時表を逆引きして描くため(表は約378KB)。
   useEffect(() => {
-    // サブウィンドウでは検知・推定をメインから共有するため走時表は読まない
-    if (SUB_WINDOW) return;
     let cancelled = false;
     loadJmaTravelTimeTable()
       .then(json => { if (!cancelled) setJmaTravelTimeTable(tableFromJSON(json)); })
