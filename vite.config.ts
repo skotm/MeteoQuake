@@ -18,8 +18,8 @@ export default defineConfig({
         name: '地震気象防災アプリ',
         short_name: 'MeteoQuake', // お好みの名前に変更してください
         description: '地震・気象・防災情報アプリ',
-        theme_color: '#0B0B0C',
-        background_color: '#0B0B0C',
+        theme_color: '#121214',
+        background_color: '#121214',
         display: 'standalone',
         start_url: '/MeteoQuake/',
         scope: '/MeteoQuake/',
