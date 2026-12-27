@@ -7,11 +7,21 @@
     <meta name="google-site-verification" content="Lf2weDOeFLnjRwMyHx3TOtvYfJ1vcgLE4Wzh6sDYnQM" />
     <title>MeteoQuake</title>
 
-    <!-- PWA: テーマカラー・iOSでの見た目調整 -->
-    <meta name="theme-color" content="#0B0B0C" />
+    <!-- PWA: テーマカラー・iOSでの見た目調整。
+         theme-colorは起動直後の色。アプリ側で選んだテーマに合わせ、
+         起動後にAppが現在のページ背景色へ書き換える。 -->
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef0f3" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121214" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <!-- default（black-translucentにしない）: black-translucentだとページが
+         ステータスバーの下まで描かれ、iOS 26以降はLiquid Glassの
+         スクロールエッジぼかしが画面上部に重なってぼやけて見える。
+         defaultではWebビューがステータスバーの下から始まり、画面上端の
+         薄い帯（src/app/topEdgeBand.jsx）の色がステータスバー周りの
+         塗りに使われる。この指定はホーム画面へ追加した時点で記録される
+         ため、既存のインストールでは削除→再追加するまで旧来のまま。 -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="MeteoQuake" />
     <link rel="apple-touch-icon" href="/MeteoQuake/apple-touch-icon.png" />
   </head>
