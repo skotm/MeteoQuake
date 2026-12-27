@@ -2808,10 +2808,12 @@ export function BottomDock({
         && selectedTideStationCode == null && realtimeDataTime
         && active !== "weather" && active !== "alert" && (
         isWide && wideAnchorRect ? createPortal(
-          <div style={{
+          <div data-realtime-time-badge style={{
             position: "fixed",
             left: wideAnchorRect.right + wideBtnLeftExtra + 12,
-            bottom: 16,
+            // 更新バナー表示中は、バナー（左下）の上に積まれるよう上へずれる
+            bottom: "calc(16px + var(--mq-update-banner-lift, 0px))",
+            transition: "bottom 0.4s cubic-bezier(.22,1,.36,1)",
             zIndex: 50,
             display: "flex",
             flexDirection: "column",
@@ -2828,10 +2830,11 @@ export function BottomDock({
           </div>,
           document.body
         ) : (
-        <div style={{
+        <div data-realtime-time-badge style={{
           position: "absolute",
           left: 14,
-          bottom: currentHeight + NAV_ROW_HEIGHT + 8,
+          // 更新バナー表示中は、シート直上のバナーの上に積まれるよう上へずれる
+          bottom: `calc(${currentHeight + NAV_ROW_HEIGHT + 8}px + var(--mq-update-banner-lift, 0px))`,
           transition: isDragging ? "none" : "bottom 0.4s cubic-bezier(.22,1,.36,1)",
           zIndex: 10,
           display: "flex",

@@ -101,12 +101,11 @@ export default function App() {
 
   // Service Workerの更新バナー。新しい版が待機したら画面下部に知らせ、
   // 「更新」を押したときだけ切り替えてリロードする（swUpdate.js）。
-  // ×で閉じたworkerはそのセッションだけ非表示で、別の新しい版が
-  // 来たら再び知らせる。開発時（vite dev）にはSWが無いので登録しない。
+  // バナーは閉じる手段を持たず、更新するまで出続ける（EEW表示中等の
+  // 抑制中だけ一時的に隠れる）。開発時（vite dev）にはSWが無いので登録しない。
   // ?mq-update-preview=1 はバナーの見た目確認用（待機中workerの代わりに
   // 目印を入れ、「更新」は単なるリロードになる）。
   const [waitingWorker, setWaitingWorker] = useState(null);
-  const [dismissedWorker, setDismissedWorker] = useState(null);
   const swUpdateRef = useRef(null);
   useEffect(() => {
     if (typeof window !== "undefined"
@@ -4613,7 +4612,7 @@ export default function App() {
 
       {/* 更新バナー。EEW表示中・同意ゲート表示中・表示領域編集中は
           一時的に隠し、条件が解けたら再び出す。 */}
-      {waitingWorker && dismissedWorker !== waitingWorker && !isUpdateBannerSuppressed({
+      {waitingWorker && !isUpdateBannerSuppressed({
         eewActive,
         consentPending: !isConsentUpToDate(consent),
         displayAreaEditing,
@@ -4622,7 +4621,6 @@ export default function App() {
           isWide={isWide}
           isStandalonePwa={isStandalonePwa}
           onApply={handleApplyUpdate}
-          onDismiss={() => setDismissedWorker(waitingWorker)}
         />
       )}
 

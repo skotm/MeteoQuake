@@ -1,20 +1,22 @@
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ThemeContext } from "./theme";
 import { Glass, PressableButton } from "./glass";
-import { updateBannerPlacement } from "./swUpdate";
+import { updateBannerChipLiftPx, updateBannerPlacement } from "./swUpdate";
 
 /**
  * フローティング（縦画面の下部シート／広い画面の左パネル）の実測矩形を
  * 追いかける。シートの高さアニメーション（0.4秒）やドラッグ中も
- * ResizeObserver で追従し、バナーがシートの中に入ったり隠れたり
- * しないようにする。要素が差し替わった場合に備え、表示中だけ
- * 500ms間隔でも確認する（バナーは稀にしか出ない）。
+ * ResizeObserver で追従し、バナーがシートの中に入らないようにする。
+ * 要素が差し替わった場合に備え、表示中だけ500ms間隔でも確認する
+ * （バナーは稀にしか出ない）。
  */
 function useFloatingPanelRect() {
   const [rect, setRect] = useState(null);
-  const [viewportHeight, setViewportHeight] = useState(
-    () => (typeof window !== "undefined" ? window.innerHeight : 0),
-  );
+  const [viewport, setViewport] = useState(() => (
+    typeof window !== "undefined"
+      ? { height: window.innerHeight, width: window.innerWidth }
+      : { height: 0, width: 0 }
+  ));
   const observedRef = useRef(null);
   const observerRef = useRef(null);
 
@@ -31,8 +33,11 @@ function useFloatingPanelRect() {
           observerRef.current.observe(panel);
         }
       }
-      const nextHeight = window.innerHeight;
-      setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+      const nextViewport = { height: window.innerHeight, width: window.innerWidth };
+      setViewport((prev) => (
+        prev.height === nextViewport.height && prev.width === nextViewport.width
+          ? prev : nextViewport
+      ));
       if (!panel) {
         setRect((prev) => (prev === null ? prev : null));
         return;
@@ -65,22 +70,36 @@ function useFloatingPanelRect() {
     };
   }, []);
 
-  return { rect, viewportHeight };
+  return { rect, viewportHeight: viewport.height, viewportWidth: viewport.width };
 }
 
 /**
  * 新しいバージョンが待機しているときに出す更新バナー。
  * フローティング（シート／パネル）の中ではなく、その外に浮かせる:
- * 縦画面ではシート上端の10px上（シートが高すぎる時だけ画面上端）、
- * 広い画面では左パネルの右側（地図側）の右下。
+ * 縦画面ではシート上端の10px上・画面左寄せ（積み上げが収まらない
+ * 時だけ画面上端）、広い画面では左パネルの右側（地図側）の左下。
+ * 積み順は下から シート → 更新バナー → 時刻表示チップ で、チップは
+ * CSS変数 --mq-update-banner-lift でバナーの上へずれる。バナーが
+ * 消えれば変数を戻し、チップは通常位置へ戻る（チップ側のbottomの
+ * transitionで滑らかに動く）。
  * 見た目の高さは42px（ボタン32px＋上下パディング5px×2）に抑え、
  * ボタンのタッチ判定は上下に6pxずつ透明に広げて44pxを確保する。
- * 「更新」で待機中SWへ切り替えを頼み、×はそのセッションだけ閉じる。
+ * 閉じる手段は無く、「更新」で待機中SWへ切り替えるまで出続ける。
  */
-export function UpdateBanner({ onApply, onDismiss, isWide = false, isStandalonePwa = false }) {
+export function UpdateBanner({ onApply, isWide = false, isStandalonePwa = false }) {
   const { tokens } = useContext(ThemeContext);
   const { rect: panelRect, viewportHeight } = useFloatingPanelRect();
-  const placement = updateBannerPlacement({ isWide, panelRect, viewportHeight, isStandalonePwa });
+  const placement = updateBannerPlacement({
+    isWide, panelRect, viewportHeight, isStandalonePwa,
+  });
+  const chipLiftPx = updateBannerChipLiftPx({ isWide, panelRect, viewportHeight });
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    document.documentElement.style.setProperty("--mq-update-banner-lift", `${chipLiftPx}px`);
+    return () => {
+      document.documentElement.style.removeProperty("--mq-update-banner-lift");
+    };
+  }, [chipLiftPx]);
   return (
     <div
       role="status"
@@ -149,40 +168,6 @@ export function UpdateBanner({ onApply, onDismiss, isWide = false, isStandaloneP
             whiteSpace: "nowrap",
           }}>
             更新
-          </span>
-        </PressableButton>
-        <PressableButton
-          type="button"
-          aria-label="更新のお知らせを閉じる"
-          onClick={onDismiss}
-          style={{
-            flexShrink: 0,
-            width: 40,
-            height: 44,
-            margin: "-6px -6px -6px 0",
-            padding: 0,
-            border: "none",
-            background: "transparent",
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <span style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: 32,
-            height: 32,
-            borderRadius: 999,
-            background: `rgba(${tokens.ink},0.08)`,
-            fontSize: 15,
-            fontWeight: 600,
-            lineHeight: 1,
-            color: tokens.textSecondary,
-          }}>
-            ×
           </span>
         </PressableButton>
         </div>
