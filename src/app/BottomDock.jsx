@@ -17,7 +17,8 @@ import { HamburgerExpandButton, HamburgerLayer } from "./hamburgerUi";
 import { HAM_NOTICE_MS, HAM_TOP_GAP, detectNewActiveEew } from "./hamburgerLayout";
 import { BackToListButton, RealtimeDataTimeBadge, SearchFabButton, ShakeEventCard, ShakeTestRunningBadge, StationMarkerToggleButton } from "./mapOverlayUi";
 import { EewDetailFloatingCard, EewFabButton } from "./eewUi";
-import { LongPeriodCard, LongPeriodMapToggle, PanelDragHandoffCard, QuakeDetailCard, QuakeMechDetailPanel, QuakeMessageCard, StationPointsList } from "./quakeDetailUi";
+import { LongPeriodCard, PanelDragHandoffCard, QuakeDetailCard, QuakeMapViewToggle, QuakeMechDetailPanel, QuakeMessageCard, StationMetricList, StationPointsList } from "./quakeDetailUi";
+import { hasStationMetric } from "./stationMetric";
 import { TsunamiTabBody } from "./tsunamiTideUi";
 import { SettingsBody } from "./SettingsBody";
 import { derivePrefFromEewAreaName } from "./eewUi";
@@ -114,7 +115,7 @@ export function BottomDock({
   wolfxTsunamiSampleKey = null, onSelectWolfxTsunamiSample,
   testEews = EMPTY_EQDB_LIST, onTestEewAction,
   eewTestForm, eewEpicenterPickActive,
-  testQuakes, onTestQuakeAction, quakeTestForm, quakeEpicenterPickActive, quakeLpPickActive, lpMapView, onSetLpMapView, quakeTestAutoPlaying,
+  testQuakes, onTestQuakeAction, quakeTestForm, quakeEpicenterPickActive, quakeLpPickActive, quakeMapViewMode = "intensity", onSetQuakeMapViewMode, quakeTestAutoPlaying,
   shakeTests, onShakeTestAction, shakeTestForm, shakeTestEpicenterPickActive, shakeTestEewLink,
   epicenterEstimates,
   eews = EMPTY_EQDB_LIST, eewIssued = false, eewDetailOpen, eewOpenSignal, onOpenEewDetail, onCloseEewDetail,
@@ -1435,6 +1436,10 @@ export function BottomDock({
   // StationPointsList内の✕ボタンだけでなく、フローティングの外にある丸い
   // 「戻る」ボタンでも閉じられるようにするため、stateをここ(親)に持ち上げている。
   const [stationDetailOpenKey, setStationDetailOpenKey] = useState(null);
+  // 計測震度/最大加速度一覧の表示方法("list"=一覧 / "hierarchy"=階層)。
+  // 詳細パネルは地震の選択・モード切替で作り直されるため、ここ(親)に保持して
+  // 計測震度⇄加速度の切替や地震の変更でも選択が維持されるようにする。
+  const [stationMetricListView, setStationMetricListView] = useState("list");
   // 「この地震の詳細」(発震機構解)画面を開いているかどうか。
   // stationDetailOpenKeyと同様、外の「戻る」ボタンで閉じられるよう親に持ち上げている。
   const [mechDetailOpen, setMechDetailOpen] = useState(false);
@@ -1569,6 +1574,9 @@ export function BottomDock({
     const { start, end } = defaultEqdbDateRange();
     return {
       startDate: start, endDate: end,
+      // 過去地震検索のデータソース("eqdb"=気象庁 震度データベース / "geppo"=地震月報ナビ)。
+      // 初期値は従来通りeqdb。
+      source: "eqdb",
       minMag: "0.0", maxInt: "1", sort: "S0", epicenterName: "",
       status: "", isSearching: false, hasSearched: false,
       results: [], loadingId: null,
@@ -3087,12 +3095,25 @@ export function BottomDock({
                         </PanelDragHandoffCard>
                         {selected.longPeriodInfo && <LongPeriodCard quake={selected}/>}
                         {!selected.isEqdb && <QuakeMessageCard quake={selected} part="top"/>}
-                        {selected.longPeriodInfo && (selected.longPeriodInfo.areas || []).length > 0 && onSetLpMapView && <LongPeriodMapToggle mapView={!!lpMapView} onChange={onSetLpMapView}/>}
-                        {stationPoints.length > 0 && (
-                          <StationPointsList points={stationPoints} displayMode={stationListDisplayMode}
-                            showHeader={!(selected.longPeriodInfo && (selected.longPeriodInfo.areas || []).length > 0 && onSetLpMapView)}
-                            openKey={stationDetailOpenKey} onOpenKeyChange={setStationDetailOpenKey} onSelectStation={handleSelectStationFromList}/>
-                        )}
+                        {(() => {
+                          const hasLp = !!selected.longPeriodInfo && (selected.longPeriodInfo.areas || []).length > 0;
+                          const hasIns = hasStationMetric(stationPoints, "instrumental");
+                          const hasPga = hasStationMetric(stationPoints, "pga");
+                          const showToggle = !!onSetQuakeMapViewMode && (hasLp || hasIns || hasPga);
+                          const metricMode = (quakeMapViewMode === "instrumental" && hasIns) || (quakeMapViewMode === "pga" && hasPga) ? quakeMapViewMode : null;
+                          return (
+                            <>
+                              {showToggle && <QuakeMapViewToggle mode={quakeMapViewMode} onChange={onSetQuakeMapViewMode} hasInstrumental={hasIns} hasPga={hasPga} hasLongPeriod={hasLp}/>}
+                              {stationPoints.length > 0 && (metricMode ? (
+                                <StationMetricList points={stationPoints} mode={metricMode} onSelectStation={handleSelectStationFromList} view={stationMetricListView} onViewChange={setStationMetricListView}/>
+                              ) : (
+                                <StationPointsList points={stationPoints} displayMode={stationListDisplayMode}
+                                  showHeader={!showToggle}
+                                  openKey={stationDetailOpenKey} onOpenKeyChange={setStationDetailOpenKey} onSelectStation={handleSelectStationFromList}/>
+                              ))}
+                            </>
+                          );
+                        })()}
                         {!selected.isEqdb && <QuakeMessageCard quake={selected} part="bottom"/>}
                         {shouldShowNearbyQuakeButton(selected) && (
                           <div style={{ margin: "8px 14px 4px" }}>
@@ -3471,12 +3492,25 @@ export function BottomDock({
                       </PanelDragHandoffCard>
                       {selected.longPeriodInfo && <LongPeriodCard quake={selected}/>}
                         {!selected.isEqdb && <QuakeMessageCard quake={selected} part="top"/>}
-                      {selected.longPeriodInfo && (selected.longPeriodInfo.areas || []).length > 0 && onSetLpMapView && <LongPeriodMapToggle mapView={!!lpMapView} onChange={onSetLpMapView}/>}
-                      {stationPoints.length > 0 && (
-                        <StationPointsList points={stationPoints} displayMode={stationListDisplayMode}
-                            showHeader={!(selected.longPeriodInfo && (selected.longPeriodInfo.areas || []).length > 0 && onSetLpMapView)}
-                          openKey={stationDetailOpenKey} onOpenKeyChange={setStationDetailOpenKey} onSelectStation={handleSelectStationFromList}/>
-                      )}
+                      {(() => {
+                        const hasLp = !!selected.longPeriodInfo && (selected.longPeriodInfo.areas || []).length > 0;
+                        const hasIns = hasStationMetric(stationPoints, "instrumental");
+                        const hasPga = hasStationMetric(stationPoints, "pga");
+                        const showToggle = !!onSetQuakeMapViewMode && (hasLp || hasIns || hasPga);
+                        const metricMode = (quakeMapViewMode === "instrumental" && hasIns) || (quakeMapViewMode === "pga" && hasPga) ? quakeMapViewMode : null;
+                        return (
+                          <>
+                            {showToggle && <QuakeMapViewToggle mode={quakeMapViewMode} onChange={onSetQuakeMapViewMode} hasInstrumental={hasIns} hasPga={hasPga} hasLongPeriod={hasLp}/>}
+                            {stationPoints.length > 0 && (metricMode ? (
+                              <StationMetricList points={stationPoints} mode={metricMode} onSelectStation={handleSelectStationFromList} view={stationMetricListView} onViewChange={setStationMetricListView}/>
+                            ) : (
+                              <StationPointsList points={stationPoints} displayMode={stationListDisplayMode}
+                                showHeader={!showToggle}
+                                openKey={stationDetailOpenKey} onOpenKeyChange={setStationDetailOpenKey} onSelectStation={handleSelectStationFromList}/>
+                            ))}
+                          </>
+                        );
+                      })()}
                       {!selected.isEqdb && <QuakeMessageCard quake={selected} part="bottom"/>}
                       {shouldShowNearbyQuakeButton(selected) && (
                         <div style={{ margin: "8px 14px 4px" }}>

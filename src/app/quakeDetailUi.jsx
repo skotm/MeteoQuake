@@ -9,6 +9,7 @@ import { IntensityNumWithSuffix } from "./intensityLabel";
 import { findJmaMechanism, findUsgsCmtForQuake } from "./cmt";
 import { loadStoredCmtSourcePref, saveCmtSourcePref } from "./settingsStorage";
 import { prefOfAreaName } from "../longPeriod";
+import { PGA_COLOR_BINS, PGA_GROUP_LABELS, formatInstrumental, formatPga, groupStationMetricPoints, instrumentalToIntensityKey, pgaColor } from "./stationMetric";
 
 
 /* ─────────────────────────────────────────────────────
@@ -157,35 +158,370 @@ const LONG_PERIOD_PHRASE = { 1: "やや大きな揺れ", 2: "大きな揺れ", 3
 // 観測点名の末尾などに付く「＊」(気象庁以外の震度観測点)は表示しない。
 function stripStationMark(t) { return typeof t === "string" ? t.replace(/[*＊]/g, "").trim() : t; }
 
-// 地図に出す内容の切り替え: 「各地の震度」(観測点・推計震度分布) ⇄ 「長周期地震動階級」(細分区域の塗り)
-export function LongPeriodMapToggle({ mapView, onChange }) {
+// 地図に出す内容の切り替えセグメント。
+//   mode: "intensity"(各地の震度) | "instrumental"(計測震度) | "pga"(最大加速度)
+//         | "longPeriod"(長周期地震動階級)
+// 計測震度・加速度は、その地震の観測点に該当データがあるときだけ出す
+// (地震月報ナビ由来の詳細など)。長周期だけの地震では従来の2択の見た目のまま。
+export function QuakeMapViewToggle({ mode, onChange, hasInstrumental = false, hasPga = false, hasLongPeriod = false }) {
   const { tokens } = useContext(ThemeContext);
   const [pressed, setPressed] = useState(null);
+  const hasMetric = hasInstrumental || hasPga;
   // 角を少しだけ丸めた長方形。押している間は色を濃くする。
-  const seg = (id, active, label, onClick) => (
-    <button
-      type="button"
-      onClick={onClick}
-      onPointerDown={() => setPressed(id)}
-      onPointerUp={() => setPressed(null)}
-      onPointerLeave={() => setPressed(null)}
-      onPointerCancel={() => setPressed(null)}
-      style={{
-        flex: 1, padding: "4px 10px", border: "none", cursor: "pointer", borderRadius: 9,
-        fontSize: 12, fontWeight: 600, whiteSpace: "nowrap",
-        color: active ? tokens.text : `rgba(${tokens.ink},0.55)`,
-        background: pressed === id ? `rgba(${tokens.ink},0.26)` : (active ? `rgba(${tokens.ink},0.16)` : "transparent"),
-        transition: "background 0.08s",
-      }}
-    >{label}</button>
-  );
+  const seg = (id, label) => {
+    const active = mode === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        onClick={() => onChange(id)}
+        onPointerDown={() => setPressed(id)}
+        onPointerUp={() => setPressed(null)}
+        onPointerLeave={() => setPressed(null)}
+        onPointerCancel={() => setPressed(null)}
+        style={{
+          flex: 1, padding: "4px 4px", border: "none", cursor: "pointer", borderRadius: 9,
+          fontSize: 12, fontWeight: 600, whiteSpace: "nowrap",
+          color: active ? tokens.text : `rgba(${tokens.ink},0.55)`,
+          background: pressed === id ? `rgba(${tokens.ink},0.26)` : (active ? `rgba(${tokens.ink},0.16)` : "transparent"),
+          transition: "background 0.08s",
+        }}
+      >{label}</button>
+    );
+  };
   return (
     <div style={{ margin: "4px 14px 2px", display: "flex", alignItems: "center", gap: 8 }}>
       <span style={{ fontSize: 11, color: `rgba(${tokens.ink},0.55)`, flexShrink: 0 }}>地図の表示</span>
       <div style={{ flex: 1, display: "flex", padding: 2, borderRadius: 11, background: `rgba(${tokens.ink},0.08)` }}>
-        {seg("a", !mapView, "各地の震度", () => onChange(false))}
-        {seg("b", mapView, "長周期地震動階級", () => onChange(true))}
+        {seg("intensity", hasMetric ? "震度" : "各地の震度")}
+        {hasInstrumental && seg("instrumental", "計測震度")}
+        {hasPga && seg("pga", "加速度")}
+        {hasLongPeriod && seg("longPeriod", hasMetric ? "長周期" : "長周期地震動階級")}
       </div>
+    </div>
+  );
+}
+
+// 旧名(長周期だけの2択)。互換のため残す。
+export function LongPeriodMapToggle({ mapView, onChange }) {
+  return (
+    <QuakeMapViewToggle
+      mode={mapView ? "longPeriod" : "intensity"}
+      onChange={m => onChange(m === "longPeriod")}
+      hasLongPeriod
+    />
+  );
+}
+
+// 計測震度/最大加速度の観測点一覧。
+// 表示は「一覧」(大きい順フラット、上位200件+他N件)と「階層」
+// (計測震度は震度階級相当、最大加速度は対数区間 → 都道府県 → 観測点)を選べる。
+// 階層の開閉は各地の震度一覧と同じ作法で、閉じたグループの中身は描画しない
+// (数千点の地震でも重くならないように)。初期状態は全グループ閉じる
+// (階層表示へ切り替えた直後・地震やモードが変わった直後も同じ)。
+// 観測点名(点線下線)をタッチすると、その観測点へ地図をズームして名前の
+// チップを出す(各地の震度の階層表示と同じ作法・同じ onSelectStation 経路)。
+// view/onViewChangeは親(BottomDock)が保持するので、計測震度⇄加速度の切替や
+// 詳細の再表示、地震の変更でも選択が維持される。
+export function StationMetricList({ points, mode, onSelectStation, view: viewProp, onViewChange }) {
+  const { tokens } = useContext(ThemeContext);
+  const schemeId = useContext(QuakeColorSchemeContext);
+  const scheme = QUAKE_COLOR_SCHEMES[schemeId] || QUAKE_COLOR_SCHEMES.fill;
+  const isPga = mode === "pga";
+  const field = isPga ? "pgaGal" : "instrumentalIntensity";
+  const [internalView, setInternalView] = useState("list");
+  const view = viewProp ?? internalView;
+  const setView = onViewChange ?? setInternalView;
+  const [pressedSeg, setPressedSeg] = useState(null);
+
+  const grouped = useMemo(() => groupStationMetricPoints(points, mode), [points, mode]);
+  const { groups, missing, total } = grouped;
+  const rows = useMemo(() => {
+    const withValue = (points || []).filter(p => typeof p?.[field] === "number" && Number.isFinite(p[field]) && (!isPga || p[field] >= 0));
+    withValue.sort((a, b) => b[field] - a[field]);
+    return withValue.slice(0, 200);
+  }, [points, field, isPga]);
+
+  // 階層の開閉。初期状態は全グループ閉じる。階層表示へ切り替えた直後と、
+  // 地震(points)やモード(計測震度⇄加速度)が変わった直後も全閉じに戻す。
+  // 同じ地震・同じモードで階層表示を見ている間にユーザーが開いたグループは維持する。
+  const [openGroups, setOpenGroups] = useState(() => new Set());
+  const [openPrefs, setOpenPrefs] = useState(() => new Set());
+  useEffect(() => {
+    setOpenGroups(new Set());
+    setOpenPrefs(new Set());
+  }, [points, mode, view]);
+
+  if (total === 0) return null;
+
+  const toggleIn = (setter, key) => setter(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const chevron = (open, size = 14) => (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none"
+         stroke={`rgba(${tokens.ink},0.35)`} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"
+         style={{ transform: open ? "rotate(180deg)" : "rotate(0deg)", transition: "transform 0.15s ease", flexShrink: 0 }}>
+      <polyline points="6 9 12 15 18 9"/>
+    </svg>
+  );
+
+  // 観測点名。各地の震度の階層表示と同じく、点線下線の名前だけがタッチ領域で、
+  // タッチすると onSelectStation 経由でその観測点へ地図がズームする。
+  const renderStationName = (p) => {
+    const name = stripStationMark(p.addr);
+    const canFocus = !!onSelectStation && !p.isArea && p.latitude != null && p.longitude != null;
+    if (!canFocus) return name;
+    return (
+      <span
+        role="button" tabIndex={0}
+        onClick={() => onSelectStation(p)}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectStation(p); } }}
+        style={{
+          cursor: "pointer", borderRadius: 4, padding: "0 1px",
+          textDecoration: "underline", textDecorationStyle: "dotted",
+          textDecorationColor: `rgba(${tokens.ink},0.35)`, textUnderlineOffset: 3,
+        }}
+      >{name}</span>
+    );
+  };
+
+  // 観測点1行。一覧表示では副行に都道府県も入れる(階層表示では都道府県見出しがあるので省く)。
+  const renderRow = (p, i, showPref) => {
+    const key = instrumentalToIntensityKey(p.instrumentalIntensity);
+    const style = key ? getIntensityStyleFromScheme(scheme, key) : null;
+    const dotColor = isPga ? pgaColor(p.pgaGal) : style?.bg;
+    const sub = [
+      showPref ? p.pref : null,
+      p.intensityKey && p.intensityKey !== "?" ? `震度${getIntensityStyleFromScheme(scheme, p.intensityKey).label}` : null,
+      isPga
+        ? (formatInstrumental(p.instrumentalIntensity) != null ? `計測震度 ${formatInstrumental(p.instrumentalIntensity)}` : null)
+        : (formatPga(p.pgaGal) != null ? `最大加速度 ${formatPga(p.pgaGal)} gal` : null),
+    ].filter(Boolean).join(" ・ ");
+    return (
+      <div key={`${p.pref}-${p.addr}-${i}`}>
+        {i > 0 && <div style={{ height: 0.5, background: `rgba(${tokens.ink},0.08)`, marginLeft: 12 }}/>}
+        <div
+          style={{
+            width: "100%", display: "flex", alignItems: "center", gap: 10,
+            padding: "7px 12px", background: "transparent", border: "none",
+            textAlign: "left", boxSizing: "border-box",
+          }}
+        >
+          <span style={{
+            flexShrink: 0, width: 12, height: 12, borderRadius: 6,
+            background: dotColor || `rgba(${tokens.ink},0.2)`,
+            boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.55)",
+          }}/>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <span style={{
+              display: "block", fontSize: 13, fontWeight: 600, color: tokens.text,
+              whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+            }}>
+              {renderStationName(p)}
+            </span>
+            {sub && (
+              <span style={{ display: "block", fontSize: 11, color: `rgba(${tokens.ink},0.5)`, marginTop: 1 }}>
+                {sub}
+              </span>
+            )}
+          </span>
+          <span style={{ flexShrink: 0, display: "flex", alignItems: "baseline", gap: 3 }}>
+            <span className="mono" style={{ fontSize: 21, fontWeight: 800, color: tokens.text, lineHeight: 1 }}>
+              {isPga ? formatPga(p.pgaGal) : formatInstrumental(p.instrumentalIntensity)}
+            </span>
+            {isPga && <span style={{ fontSize: 11, fontWeight: 600, color: `rgba(${tokens.ink},0.55)` }}>gal</span>}
+          </span>
+        </div>
+      </div>
+    );
+  };
+
+  const seg = (id, label) => {
+    const active = view === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        onClick={() => setView(id)}
+        onPointerDown={() => setPressedSeg(id)}
+        onPointerUp={() => setPressedSeg(null)}
+        onPointerLeave={() => setPressedSeg(null)}
+        onPointerCancel={() => setPressedSeg(null)}
+        style={{
+          flex: 1, padding: "3px 4px", border: "none", cursor: "pointer", borderRadius: 8,
+          fontSize: 11, fontWeight: 600, whiteSpace: "nowrap",
+          color: active ? tokens.text : `rgba(${tokens.ink},0.55)`,
+          background: pressedSeg === id ? `rgba(${tokens.ink},0.26)` : (active ? `rgba(${tokens.ink},0.16)` : "transparent"),
+          transition: "background 0.08s",
+        }}
+      >{label}</button>
+    );
+  };
+
+  const cardStyle = {
+    borderRadius: 12, overflow: "hidden",
+    background: `rgba(${tokens.ink},0.04)`,
+    boxShadow: `inset 0 0 0 0.5px rgba(${tokens.ink},0.08)`,
+  };
+
+  return (
+    <div style={{ margin: "2px 14px 8px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 2px" }}>
+        <span style={{ flex: 1, fontSize: 11, fontWeight: 600, color: `rgba(${tokens.ink},0.5)` }}>
+          {isPga
+            ? (view === "hierarchy" ? "最大加速度（区間別）" : "最大加速度（大きい順）")
+            : (view === "hierarchy" ? "計測震度（階級別）" : "計測震度（大きい順）")}
+        </span>
+        <div style={{ display: "flex", width: 108, padding: 2, borderRadius: 10, background: `rgba(${tokens.ink},0.08)` }}>
+          {seg("list", "一覧")}
+          {seg("hierarchy", "階層")}
+        </div>
+      </div>
+      {view === "hierarchy" ? (
+        <div style={cardStyle}>
+          {groups.map((g, gi) => {
+            const gk = `${mode}|${g.key}`;
+            const open = openGroups.has(gk);
+            const style = isPga ? null : getIntensityStyleFromScheme(scheme, g.key);
+            const groupColor = isPga ? PGA_COLOR_BINS[g.key][1] : style.bg;
+            const title = isPga ? PGA_GROUP_LABELS[g.key] : `震度${style.label}相当`;
+            const prefNames = g.prefs.map(e => e.pref).filter(Boolean);
+            return (
+              <div key={gk}>
+                {gi > 0 && <div style={{ height: 0.5, background: `rgba(${tokens.ink},0.08)` }}/>}
+                <PressableButton
+                  onClick={() => toggleIn(setOpenGroups, gk)}
+                  style={{
+                    width: "100%", display: "flex", alignItems: "center", gap: 10,
+                    padding: "9px 12px", background: "transparent", border: "none",
+                    cursor: "pointer", textAlign: "left",
+                  }}
+                >
+                  {isPga ? (
+                    <span style={{
+                      flexShrink: 0, width: 12, height: 12, borderRadius: 6, background: groupColor,
+                      boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.55)",
+                    }}/>
+                  ) : (
+                    <span style={{
+                      flexShrink: 0, minWidth: 34, padding: "2px 0", borderRadius: 6,
+                      background: style.bg, color: style.fg,
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                      fontSize: 11, fontWeight: 800,
+                    }}>{style.label}</span>
+                  )}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: tokens.text }}>{title}</div>
+                    {!open && prefNames.length > 0 && (
+                      <div style={{ fontSize: 13, color: `rgba(${tokens.ink},0.65)`, marginTop: 3, lineHeight: 1.6 }}>
+                        {prefNames.map((pref, pi) => (
+                          <span key={pref} style={{ whiteSpace: "nowrap" }}>
+                            {pref}{pi < prefNames.length - 1 ? "、" : ""}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 600, color: `rgba(${tokens.ink},0.45)` }}>
+                    {g.count}観測点
+                  </span>
+                  {chevron(open)}
+                </PressableButton>
+                {open && (
+                  <div style={{ padding: "0 12px 8px 12px" }}>
+                    {g.prefs.map(entry => {
+                      const pk = `${gk}|${entry.pref}`;
+                      const prefOpen = openPrefs.has(pk);
+                      return (
+                        <div key={pk} style={{ borderLeft: `3px solid ${groupColor}`, marginTop: 4 }}>
+                          <PressableButton
+                            onClick={() => toggleIn(setOpenPrefs, pk)}
+                            style={{
+                              width: "100%", display: "flex", alignItems: "center", gap: 8,
+                              padding: "9px 10px", background: "transparent", border: "none",
+                              cursor: "pointer", textAlign: "left",
+                            }}
+                          >
+                            <span style={{ flex: 1, fontSize: 14, fontWeight: 700, color: tokens.text }}>
+                              {entry.pref || "都道府県不明"}
+                            </span>
+                            <span style={{ fontSize: 11, fontWeight: 600, color: `rgba(${tokens.ink},0.45)` }}>
+                              {entry.count}観測点
+                            </span>
+                            {chevron(prefOpen, 13)}
+                          </PressableButton>
+                          {prefOpen && (
+                            <div style={{ padding: "0 2px 4px 2px" }}>
+                              {entry.points.map((p, i) => renderRow(p, i, false))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {missing.length > 0 && (() => {
+            const mk = `${mode}|__missing`;
+            const open = openGroups.has(mk);
+            const shownMissing = missing.slice(0, 200).filter(p => stripStationMark(p.addr));
+            return (
+              <div>
+                <div style={{ height: 0.5, background: `rgba(${tokens.ink},0.08)` }}/>
+                <PressableButton
+                  onClick={() => toggleIn(setOpenGroups, mk)}
+                  style={{
+                    width: "100%", display: "flex", alignItems: "center", gap: 10,
+                    padding: "9px 12px", background: "transparent", border: "none",
+                    cursor: "pointer", textAlign: "left",
+                  }}
+                >
+                  <span style={{
+                    flexShrink: 0, width: 12, height: 12, borderRadius: 6,
+                    background: `rgba(${tokens.ink},0.2)`,
+                    boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.55)",
+                  }}/>
+                  <div style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: `rgba(${tokens.ink},0.6)` }}>
+                    データなし
+                  </div>
+                  <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 600, color: `rgba(${tokens.ink},0.45)` }}>
+                    {missing.length}観測点
+                  </span>
+                  {chevron(open)}
+                </PressableButton>
+                {open && (
+                  <div style={{ padding: "0 12px 10px 34px", fontSize: 13, lineHeight: 1.7, color: `rgba(${tokens.ink},0.65)` }}>
+                    {shownMissing.map((p, i) => (
+                      <span key={`${p.pref}-${p.addr}-${i}`}>
+                        {i > 0 && "、"}
+                        {renderStationName(p)}
+                      </span>
+                    ))}
+                    {missing.length > shownMissing.length && `、他${missing.length - shownMissing.length}件`}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      ) : (
+        <>
+          <div style={cardStyle}>
+            {rows.map((p, i) => renderRow(p, i, true))}
+          </div>
+          {(total > rows.length || missing.length > 0) && (
+            <div style={{ padding: "8px 2px 2px", fontSize: 11, fontWeight: 500, color: `rgba(${tokens.ink},0.35)` }}>
+              {total > rows.length && `上位${rows.length}件を表示（他${total - rows.length}件）`}
+              {total > rows.length && missing.length > 0 && "、"}
+              {missing.length > 0 && `${isPga ? "最大加速度" : "計測震度"}のデータが無い観測点が${missing.length}件あります`}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
