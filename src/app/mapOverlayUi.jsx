@@ -7,6 +7,7 @@ import { findEpicenterNameByPoint, findSingleEpicenterPlace } from "./geo";
 import { loadBaseGeoData, loadEpicenterNamesData } from "./mapDataLoaders";
 import { TSUNAMI_GRADE_INFO, tsunamiGradeInfo, tsunamiHeightBandGrade } from "./tsunamiData";
 import { displayTypeScale } from "./displayTypes";
+import { PGA_COLOR_BINS, PGA_LEGEND_TICKS, instrumentalToIntensityKey } from "./stationMetric";
 
 
 /* ─────────────────────────────────────────────────────
@@ -33,6 +34,62 @@ export function LongPeriodLegend({ maxLg = 4 }) {
             }}>{g}</div>
           );
         })}
+      </div>
+    </Glass>
+  );
+}
+
+// 計測震度/最大加速度モードの凡例。計測震度は震度配色のバー(階級相当)、
+// 最大加速度は対数スケールの紫系グラデーション+目盛り(gal)で示す。
+export function StationMetricLegend({ mode, maxInstrumental }) {
+  const { tokens } = useContext(ThemeContext);
+  const schemeId = useContext(QuakeColorSchemeContext);
+  const scheme = QUAKE_COLOR_SCHEMES[schemeId] || QUAKE_COLOR_SCHEMES.fill;
+  if (mode === "pga") {
+    const gradient = `linear-gradient(to right, ${PGA_COLOR_BINS.map(([, c]) => c).join(", ")})`;
+    return (
+      <Glass radius={12} style={{ animation: "appear 0.35s cubic-bezier(.25,1,.5,1)" }}>
+        <div style={{ padding: "7px 9px 6px", width: 152 }}>
+          <div style={{ fontSize: 10, fontWeight: 700, color: `rgba(${tokens.ink},0.6)`, marginBottom: 4 }}>
+            最大加速度 (gal)
+          </div>
+          <div style={{ height: 8, borderRadius: 3, background: gradient }}/>
+          <div style={{ position: "relative", height: 14, marginTop: 2 }}>
+            {PGA_LEGEND_TICKS.map((t, i) => (
+              <span key={t} className="mono" style={{
+                position: "absolute", top: 0,
+                left: `${(i + 1) / (PGA_LEGEND_TICKS.length + 1) * 100}%`,
+                transform: "translateX(-50%)",
+                fontSize: 9.5, fontWeight: 600, color: `rgba(${tokens.ink},0.6)`,
+              }}>{t}</span>
+            ))}
+          </div>
+        </div>
+      </Glass>
+    );
+  }
+  // 計測震度: 最大値の階級までの震度配色バー+見出し
+  const order = ["1", "2", "3", "4", "5-", "5+", "6-", "6+", "7"];
+  const maxKey = instrumentalToIntensityKey(maxInstrumental) || "7";
+  const levels = order.slice(0, order.indexOf(maxKey) + 1);
+  return (
+    <Glass radius={12} style={{ animation: "appear 0.35s cubic-bezier(.25,1,.5,1)" }}>
+      <div style={{ padding: "7px 9px 8px" }}>
+        <div style={{ fontSize: 10, fontWeight: 700, color: `rgba(${tokens.ink},0.6)`, marginBottom: 4 }}>
+          計測震度
+        </div>
+        <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 2 }}>
+          {levels.map(key => {
+            const style = getIntensityStyleFromScheme(scheme, key);
+            return (
+              <div key={key} style={{
+                width: 7, height: 16, borderRadius: 2, background: style.bg,
+                boxShadow: key === maxKey ? `0 0 0 2px rgba(${tokens.ink},0.9)` : "none",
+                flexShrink: 0,
+              }}/>
+            );
+          })}
+        </div>
       </div>
     </Glass>
   );

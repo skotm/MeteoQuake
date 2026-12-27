@@ -11,7 +11,7 @@
 ### **地震情報**
   <img width="1278" height="590" alt="image" src="https://github.com/user-attachments/assets/c5297fdd-1c50-4b18-bb80-b0be32356a59" />
 
-  <div>P2P地震情報APIから取得した地震情報を表示します。その他、気象庁の震度データベースから取得した地震情報や、地震の推計震度分布を表示することができます。
+  <div>P2P地震情報APIから取得した地震情報を表示します。その他、過去の地震を検索して表示することができます（検索先は気象庁 震度データベースと地震月報ナビから選べます）。また、地震の推計震度分布を表示することができます。
 
 ### **津波情報**
   <img width="1278" height="590" alt="image" src="https://github.com/user-attachments/assets/dfae9d01-cbda-47ea-bb8a-07f27493bce4" />
@@ -59,6 +59,7 @@ Webアプリケーションのため、[ウェブサイト](https://skotm.github
 - [海しる 強震動情報レイヤー](https://www.msil.go.jp/msil/htm/main.html)
 - [強震モニタ](http://www.kmoni.bosai.go.jp)
 - [気象庁 震度データベース](https://www.data.jma.go.jp/svd/eqdb/data/shindo/index.html)
+- [地震月報ナビ (Seismological Bulletin Navi)](https://geppo-navi.yurekura.org/) — 気象庁「地震月報（カタログ編）」震源データ・震度データ等（https://www.data.jma.go.jp/eqev/data/bulletin/index.html）を加工した非公式サービスです。過去地震検索の検索先として、地震月報ナビ（https://geppo-navi.yurekura.org/）を用いて検索・取得しています。2025年以降の収録分は、気象庁「震源リスト」の暫定値です。
 - [P2P地震情報 API](https://www.p2pquake.net/develop/json_api_v2/)
 - [Wolfx Open API](https://wolfx.jp/docs/open-api)
 #### 日本地図

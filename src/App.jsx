@@ -55,13 +55,15 @@ import { dedupeQuakeList, fetchRecentQuakes, mergeQuakeCards } from "./app/quake
 import { TSUNAMI_FETCH_LIMIT, TSUNAMI_HISTORY_PAGE_SIZE, dedupeTsunamiList, fetchRecentTsunamis, fetchTsunamiHistoryPage, tsunamiGradeInfo, tsunamiHeightBandColor } from "./app/tsunamiData";
 import { TEST_TSUNAMI_GRADE_OPTIONS } from "./app/testPanels";
 import { EMPTY_EQDB_LIST, buildEqdbQuakeCard } from "./app/eqdb";
+import { buildGeppoQuakeCard, fetchGeppoIntensityCached } from "./app/geppoNavi";
 import { computeMaxTsunamiHeightCm, daysBetweenDates, fetchTideObsForDateRange, fetchTideObsRange, fetchTideStations, toTideDateStr } from "./app/tideData";
 import { loadJmaTravelTimeTable, loadStations, resolveStationPoints } from "./app/stations";
-import { findEpicenterNameByPoint, findNearestTsunamiArea, findPrefectureNameByPoint, polygonRoughCentroid } from "./app/geo";
+import { findAreaCodeByStationName, findEpicenterNameByPoint, findNearestTsunamiArea, findPrefectureNameByPoint, polygonRoughCentroid, resolvePrefCityForEqdbPoint } from "./app/geo";
 import { GlobalStyles } from "./app/globalStyles";
 import { ConsentGate } from "./app/ConsentGate";
 import { MapCanvas } from "./app/MapCanvas";
-import { DisplayTypeBadge, LongPeriodLegend, QuakeIntensityLegend, RealtimeIntensityThresholdBar, TsunamiGradeLegend } from "./app/mapOverlayUi";
+import { DisplayTypeBadge, LongPeriodLegend, QuakeIntensityLegend, RealtimeIntensityThresholdBar, StationMetricLegend, TsunamiGradeLegend } from "./app/mapOverlayUi";
+import { hasStationMetric } from "./app/stationMetric";
 import { CORNER_TAB_ATTACHED_RADIUS, CORNER_TAB_RIM_CLIP_WIDE, CORNER_TAB_STACK_HEIGHT, CornerTabButtons, CornerTabFillet, SideNavRail, WIDE_PANEL_RADIUS_ATTACHED, WIDE_RAIL_WIDTH, widePanelRimClip } from "./app/navUi";
 import { NowcastColorSchemeContext, loadStoredNowcastColorScheme, saveNowcastColorScheme } from "./app/weather/nowcast";
 import { NowcastLegend, PrecipLegend, RiskLegend, RiverLegend, WarningLegend, WdistLegend } from "./app/weatherLegends";
@@ -1018,8 +1020,10 @@ function AppMain({ consent, onAgreeConsent }) {
   const [quakeEpicenterPickActive, setQuakeEpicenterPickActive] = useState(false);
   // 長周期地震動階級を割り当てる地域を地図で選ぶモード(階級はフォームのlongPeriod、割り当てはフォームのlongPeriodAreas)
   const [quakeLpPickActive, setQuakeLpPickActive] = useState(false);
-  // 長周期地震動階級を細分区域の塗りで見る表示(観測点・推計震度分布は隠す)
-  const [lpMapView, setLpMapView] = useState(false);
+  // 地図の表示モード: "intensity"(各地の震度) | "instrumental"(計測震度)
+  // | "pga"(最大加速度) | "longPeriod"(長周期地震動階級の細分区域塗り)。
+  // 計測震度・加速度は地震月報ナビ由来など該当データがある地震でのみ選べる。
+  const [quakeMapViewMode, setQuakeMapViewMode] = useState("intensity");
   const [quakeTestAutoPlaying, setQuakeTestAutoPlaying] = useState(false);
 
   /**
@@ -2367,6 +2371,27 @@ function AppMain({ consent, onAgreeConsent }) {
   //   quakeカードを組み立て、searchQuakeにセットしてから選択する
   //   (座標を取得済みということは詳細も取得済みなので、再取得は不要)。
   function handleSelectEpicenterPoint(id) {
+    if (typeof id === "string" && id.startsWith("geppo_")) {
+      // 地震月報ナビの震央分布の点。一覧の時点では詳細を持たないため、
+      // タップ時に震度詳細を取得してカードを組み立てる。
+      const point = epicenterPoints.find(p => p.id === id);
+      if (!point || !point._geppoListItem) return;
+      Promise.all([fetchGeppoIntensityCached(point._geppoListItem.id), loadGeoData()])
+        .then(([intensity, geo]) => {
+          if (!intensity) return;
+          const card = buildGeppoQuakeCard(intensity, point._geppoListItem, {
+            stations,
+            areasGeoJSON: geo?.areas,
+            resolvePrefCity: resolvePrefCityForEqdbPoint,
+            findAreaCode: findAreaCodeByStationName,
+          });
+          setSearchQuake(card);
+          selectQuake(card.id);
+          setMapSelectSignal(n => n + 1);
+        })
+        .catch(err => console.error("地震月報ナビの震度詳細の取得に失敗しました:", err));
+      return;
+    }
     if (typeof id === "string" && id.startsWith("eqdb_")) {
       const point = epicenterPoints.find(p => p.id === id);
       if (!point || !point._eqdbDetail) return;
@@ -2707,9 +2732,22 @@ function AppMain({ consent, onAgreeConsent }) {
   const selectedQuake = effectiveQuakes.find(q => q.id === quakeSelectionRelevantToCurrentView)
     || (searchQuakeWithLp && searchQuakeWithLp.id === quakeSelectionRelevantToCurrentView ? searchQuakeWithLp : null);
 
-  // 長周期階級の塗り表示。選択中の地震が変わる/階級情報が無くなったら通常表示に戻す。
-  const lpViewActive = lpMapView && !!selectedQuake?.longPeriodInfo && (selectedQuake.longPeriodInfo.areas || []).length > 0;
-  useEffect(() => { setLpMapView(false); }, [selectedQuake?.id]);
+  // 地図の表示モードの実効値。選択中の地震が変わったら通常表示に戻す。
+  // 選んだモードのデータが無い地震では通常表示(各地の震度)として扱う。
+  const hasLpInfo = !!selectedQuake?.longPeriodInfo && (selectedQuake.longPeriodInfo.areas || []).length > 0;
+  const hasInstrumental = hasStationMetric(selectedQuake?.resolvedPoints, "instrumental");
+  const hasPga = hasStationMetric(selectedQuake?.resolvedPoints, "pga");
+  const effectiveMapViewMode =
+    (quakeMapViewMode === "longPeriod" && hasLpInfo) ? "longPeriod"
+    : (quakeMapViewMode === "instrumental" && hasInstrumental) ? "instrumental"
+    : (quakeMapViewMode === "pga" && hasPga) ? "pga"
+    : "intensity";
+  const lpViewActive = effectiveMapViewMode === "longPeriod";
+  const metricViewActive = effectiveMapViewMode === "instrumental" || effectiveMapViewMode === "pga";
+  const maxInstrumental = hasInstrumental
+    ? Math.max(...selectedQuake.resolvedPoints.map(pt => pt.instrumentalIntensity).filter(v => typeof v === "number" && Number.isFinite(v)))
+    : null;
+  useEffect(() => { setQuakeMapViewMode("intensity"); }, [selectedQuake?.id]);
   const lpViewAreas = useMemo(
     () => lpViewActive ? selectedQuake.longPeriodInfo.areas.map(a => ({ name: a.name, grade: a.lg })) : [],
     [lpViewActive, selectedQuake?.longPeriodInfo]
@@ -3752,6 +3790,7 @@ function AppMain({ consent, onAgreeConsent }) {
           riverStations={riverStations}
           selectedRiverStation={selectedRiverStation}
           onSelectRiverStation={handleSelectRiverStation}
+          stationPointMode={metricViewActive ? effectiveMapViewMode : "intensity"}
           stationPoints={showQuakeMapLayers && !lpViewActive ? (causingQuakeCard ? causingQuakeCard.resolvedPoints || EMPTY_EQDB_LIST : selectedQuakePoints) : EMPTY_EQDB_LIST}
           stationMarkersVisible={showQuakeMapLayers && stationMarkersVisible}
           stationFocusRequest={stationFocusRequest}
@@ -3778,8 +3817,8 @@ function AppMain({ consent, onAgreeConsent }) {
           isWide={isWide}
           quakeTimeStr={causingQuakeCard ? causingQuakeCard.time : selectedQuake?.time}
           maxIntensityKey={causingQuakeCard ? causingQuakeCard.maxIntensity : selectedQuake?.maxIntensity}
-          estIntensityEnabled={showQuakeMapLayers && estIntensityEnabled && !lpViewActive}
-          areaFillEnabled={showQuakeMapLayers && areaFillEnabled}
+          estIntensityEnabled={showQuakeMapLayers && estIntensityEnabled && !lpViewActive && !metricViewActive}
+          areaFillEnabled={showQuakeMapLayers && areaFillEnabled && !metricViewActive}
           quakeCityFillEligible={cityFillEligible}
           cityFillZoom={cityFillZoom}
           faultsEnabled={showFaultPlateLayers && faultsEnabled}
@@ -3865,7 +3904,9 @@ function AppMain({ consent, onAgreeConsent }) {
           }}>
             {lpViewActive
               ? <LongPeriodLegend maxLg={Math.max(...selectedQuake.longPeriodInfo.areas.map(a => a.lg))}/>
-              : <QuakeIntensityLegend maxIntensity={selectedQuake.maxIntensity} legacyIntensityScale={selectedQuake.legacyIntensityScale}/>}
+              : metricViewActive
+                ? <StationMetricLegend mode={effectiveMapViewMode} maxInstrumental={maxInstrumental}/>
+                : <QuakeIntensityLegend maxIntensity={selectedQuake.maxIntensity} legacyIntensityScale={selectedQuake.legacyIntensityScale}/>}
           </div>
         )}
 
@@ -4444,7 +4485,7 @@ function AppMain({ consent, onAgreeConsent }) {
                   quakeTestForm={quakeTestForm}
                   quakeEpicenterPickActive={quakeEpicenterPickActive}
                   quakeLpPickActive={quakeLpPickActive}
-                  lpMapView={lpViewActive} onSetLpMapView={setLpMapView}
+                  quakeMapViewMode={effectiveMapViewMode} onSetQuakeMapViewMode={setQuakeMapViewMode}
                   quakeTestAutoPlaying={quakeTestAutoPlaying}
                   shakeTests={shakeTests}
                   onShakeTestAction={handleShakeTestAction}
@@ -4642,7 +4683,7 @@ function AppMain({ consent, onAgreeConsent }) {
               quakeTestForm={quakeTestForm}
               quakeEpicenterPickActive={quakeEpicenterPickActive}
               quakeLpPickActive={quakeLpPickActive}
-              lpMapView={lpViewActive} onSetLpMapView={setLpMapView}
+              quakeMapViewMode={effectiveMapViewMode} onSetQuakeMapViewMode={setQuakeMapViewMode}
               quakeTestAutoPlaying={quakeTestAutoPlaying}
               shakeTests={shakeTests}
               onShakeTestAction={handleShakeTestAction}

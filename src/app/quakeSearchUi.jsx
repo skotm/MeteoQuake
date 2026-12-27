@@ -8,6 +8,8 @@ import { LongPeriodBadge } from "./quakeDetailUi";
 import { useAttachLongPeriod } from "./useJmaLongPeriod";
 import { EMPTY_EQDB_LIST, EQDB_EPICENTER_NAME_OPTIONS_DEFAULT, EQDB_MAX_INT_OPTIONS, EQDB_MAX_INT_SCALE, EQDB_MIN_MAG_OPTIONS, EQDB_SORT_OPTIONS, buildEqdbQuakeCard, eqdbIntensityStringToScale, eqdbIntensityThresholdScale, eqdbListItemToPreview, fetchEqdbEventCached, fetchEqdbSearch, useEqdbEpicenterPoints } from "./eqdb";
 import { loadEpicenterNamesData, loadGeoData } from "./mapDataLoaders";
+import { GEPPO_ATTRIBUTION_TEXT, buildGeppoQuakeCard, fetchGeppoIntensityCached, fetchGeppoSearch, geppoEventToListItem, geppoListItemToEpicenterPoint, geppoListItemToPreview } from "./geppoNavi";
+import { findAreaCodeByStationName, findEpicenterNameByPoint, resolvePrefCityForEqdbPoint } from "./geo";
 import { HistoryClockIcon, ListViewIcon, RealtimeWaveIcon, SearchGlassIcon, TideGaugeIcon } from "./mapOverlayUi";
 
 
@@ -15,11 +17,21 @@ import { HistoryClockIcon, ListViewIcon, RealtimeWaveIcon, SearchGlassIcon, Tide
    QUAKE LIST ROW
    地震一覧の1行分。「直近の一覧」と「検索結果一覧」の両方から共通で使う。
    ───────────────────────────────────────────────────── */
-// 検索結果(eqdb)の行用: プレビューに長周期の階級を付ける。結果が変わらない限り同じ配列を使う。
+// 検索結果の行用: プレビューに長周期の階級を付ける。結果が変わらない限り同じ配列を使う。
+// 地震月報ナビの結果(source: "geppo")は専用の変換を通す。
 function useEqdbPreviewsWithLongPeriod(items) {
-  const previews = useMemo(() => items.map(eqdbListItemToPreview), [items]);
+  const previews = useMemo(
+    () => items.map(item => item?.source === "geppo" ? geppoListItemToPreview(item) : eqdbListItemToPreview(item)),
+    [items],
+  );
   return useAttachLongPeriod(previews);
 }
+
+// 過去地震検索のデータソース選択肢。初期値は従来通り震度データベース(eqdb)。
+const QUAKE_SEARCH_SOURCE_OPTIONS = [
+  { value: "eqdb", label: "気象庁 震度データベース" },
+  { value: "geppo", label: "地震月報ナビ" },
+];
 
 export function QuakeListRow({ quake: q, showDivider, colorScheme, onSelect, loading = false, horizontalPadding = 14 }) {
   const { tokens } = useContext(ThemeContext);
@@ -568,20 +580,23 @@ export function QuakeSearchPanel({ stations, colorScheme, onFoundQuake, onSelect
   // nullなので、従来の決め打ちのフォールバック値と組み合わせて使う。
   const eqdbDateRange = useEqdbDateRange();
   const minStartDate = eqdbDateRange?.st || EQDB_MIN_DATE;
-  const maxEndDate = eqdbMaxEndDate(eqdbDateRange?.en); // 終了日に選べる最新日(収録期間の実際の終端、取得できるまでは現在の2日前が目安)。
+  // 終了日に選べる最新日。eqdbは収録期間の実際の終端(取得できるまでは現在の2日前が目安)、
+  // 地震月報ナビは2025年以降の震源リスト(暫定値)まで含むため今日まで選べる。
+  const source = search.source || "eqdb";
+  const maxEndDate = source === "geppo" ? eqdbDateValue(new Date()) : eqdbMaxEndDate(eqdbDateRange?.en);
 
   // 収録期間が(取得前の目安値より)実際には手前までしか無かった場合、既に
   // フォームにセットされている終了日がそれを超えていることがあるため、実際の
   // 範囲が判明した時点で一度だけ補正する(ユーザーが日付を選び直す手間を省く)。
   useEffect(() => {
-    if (!eqdbDateRange) return;
+    if (!eqdbDateRange || source === "geppo") return;
     onChangeSearch(prev => {
       let next = prev;
       if (prev.endDate && prev.endDate > maxEndDate) next = { ...next, endDate: maxEndDate };
       if (next.startDate && next.startDate < minStartDate) next = { ...next, startDate: minStartDate };
       return next;
     });
-  }, [eqdbDateRange]);
+  }, [eqdbDateRange, source]);
 
   const {
     startDate, endDate, minMag, maxInt, sort, epicenterName,
@@ -648,7 +663,20 @@ export function QuakeSearchPanel({ stations, colorScheme, onFoundQuake, onSelect
   // 「読み込み中」も伝え、地図上にローディング表示を出せるようにする。
   // 設定でOFFの場合は、そもそも表示しないデータを無駄に取得しないよう、
   // 解決対象を空配列にしてバックグラウンド取得自体を行わない。
-  const { points: epicenterPoints, loading: epicenterLoading } = useEqdbEpicenterPoints(epicenterCirclesEnabled ? results : EMPTY_EQDB_LIST);
+  // 結果一覧がどちらのソースのものか(切替直後で未検索の間は前の結果が残るため、
+  // フォームの選択ではなく結果項目側の印で判定する)。
+  const resultsAreGeppo = results.length > 0 && results[0]?.source === "geppo";
+  const { points: eqdbEpicenterPoints, loading: eqdbEpicenterLoading } =
+    useEqdbEpicenterPoints(epicenterCirclesEnabled && !resultsAreGeppo ? results : EMPTY_EQDB_LIST);
+  // 地震月報ナビは一覧の時点で緯度経度が返るため、詳細の先読みなしで直接点を作る。
+  const geppoEpicenterPoints = useMemo(
+    () => (epicenterCirclesEnabled && resultsAreGeppo)
+      ? results.map(geppoListItemToEpicenterPoint).filter(Boolean)
+      : EMPTY_EQDB_LIST,
+    [epicenterCirclesEnabled, resultsAreGeppo, results],
+  );
+  const epicenterPoints = resultsAreGeppo ? geppoEpicenterPoints : eqdbEpicenterPoints;
+  const epicenterLoading = resultsAreGeppo ? false : eqdbEpicenterLoading;
   useEffect(() => {
     onPointsChange?.(epicenterPoints);
   }, [epicenterPoints]);
@@ -712,10 +740,42 @@ export function QuakeSearchPanel({ stations, colorScheme, onFoundQuake, onSelect
     patch({
       startDate: effectiveStart, endDate: effectiveEnd,
       isSearching: true, hasSearched: true,
-      status: "気象庁 震度データベースを検索中…",
+      status: source === "geppo" ? "地震月報ナビを検索中…" : "気象庁 震度データベースを検索中…",
     });
     try {
       const minMagNum = parseFloat(minMag) || 0;
+      if (source === "geppo") {
+        const { count, returned, events } = await fetchGeppoSearch({
+          startDate: effectiveStart, endDate: effectiveEnd,
+          minMag: minMagNum, maxInt, sort,
+        });
+        // 震源地名の日本語表示と、震源地名条件での絞り込みは、座標から
+        // 震央地名区域(ep.json)を判定して行う(月報ナビの震源データ側の
+        // 地名は英語表記のため、日本語の震源地名では直接絞れない)。
+        const epGeo = await loadEpicenterNamesData().catch(() => null);
+        if (epicenterName && !epGeo) {
+          throw new Error("震央地名データの読み込みに失敗しました");
+        }
+        let filtered = events.map(ev => geppoEventToListItem(
+          ev,
+          epGeo ? findEpicenterNameByPoint(epGeo, ev.latitude, ev.longitude) : null,
+        ));
+        if (epicenterName) {
+          filtered = filtered.filter(eq => eq.placeNameJa === epicenterName);
+        }
+        if (sort === "S2") {
+          // 最大震度の大きい順はサーバー側に無いため、eqdb側と同じく
+          // クライアント側で震度降順→M降順に並べ替える。
+          filtered.sort((a, b) => eqdbIntensityStringToScale(b.maxI || "") - eqdbIntensityStringToScale(a.maxI || "") || parseFloat(b.mag) - parseFloat(a.mag));
+        }
+        patch({
+          results: filtered,
+          status: epicenterName
+            ? `${filtered.length}件（取得${returned}件から震源地名で絞り込み${count > returned ? `、条件全体では${count}件` : ""}）`
+            : (count > returned ? `${count}件中${returned}件を表示` : `${count}件`),
+        });
+        return;
+      }
       const { list, errMsg, summary } = await fetchEqdbSearch({
         startDate: effectiveStart, endDate: effectiveEnd, minMag: minMagNum, maxInt, sort,
         epi: epicenterName || undefined,
@@ -756,6 +816,22 @@ export function QuakeSearchPanel({ stations, colorScheme, onFoundQuake, onSelect
     if (loadingId) return;
     patch({ loadingId: eq.id, status: `「${eq.name}」の震度データを取得中…` });
     try {
+      if (eq.source === "geppo") {
+        const [intensity, geo] = await Promise.all([fetchGeppoIntensityCached(eq.id), loadGeoData()]);
+        if (!intensity) {
+          patch({ status: "この地震の震度データは地震月報ナビに収録されていません" });
+          return;
+        }
+        const card = buildGeppoQuakeCard(intensity, eq, {
+          stations,
+          areasGeoJSON: geo?.areas,
+          resolvePrefCity: resolvePrefCityForEqdbPoint,
+          findAreaCode: findAreaCodeByStationName,
+        });
+        onFoundQuake(card);
+        onSelectQuake(card.id);
+        return;
+      }
       const [detail, geo] = await Promise.all([fetchEqdbEventCached(eq.id), loadGeoData()]);
       if (!detail) {
         patch({ status: "詳細データの取得に失敗しました" });
@@ -803,6 +879,19 @@ export function QuakeSearchPanel({ stations, colorScheme, onFoundQuake, onSelect
             <OptionPicker value={epicenterName} options={epicenterNameOptions} onChange={v => patch({ epicenterName: v })}/>
           </EqdbFormField>
         </div>
+
+        {/* 検索先(B案: 検索ボタンの上の1行)。条件フォームは両ソース共用。 */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 1 }}>
+          <span style={{ fontSize: 11, fontWeight: 600, color: `rgba(${tokens.ink},0.55)` }}>検索先</span>
+          <div style={{ flex: "0 0 62%", minWidth: 0 }}>
+            <OptionPicker value={source} options={QUAKE_SEARCH_SOURCE_OPTIONS} onChange={v => patch({ source: v })}/>
+          </div>
+        </div>
+        {source === "geppo" && (
+          <div style={{ fontSize: 10, lineHeight: 1.5, color: `rgba(${tokens.ink},0.45)` }}>
+            {GEPPO_ATTRIBUTION_TEXT}
+          </div>
+        )}
 
         <PressableButton
           onClick={handleSearch}
