@@ -8,8 +8,7 @@ import { setJmaTravelTimeTable, tableFromJSON } from "./engines/jmaTravelTime";
 import { APP_VERSION, CONSENT_DOCS, isConsentUpToDate, loadStoredConsent, saveConsent } from "./app/consent";
 import { isUpdateBannerSuppressed, watchForServiceWorkerUpdate } from "./app/swUpdate";
 import { UpdateBanner } from "./app/updateBanner";
-import { shouldShowTopEdgeBand, themeColorForTokens } from "./app/topEdge";
-import { TopEdgeBand } from "./app/topEdgeBand";
+import { themeColorForTokens } from "./app/topEdge";
 import { loadMarkdownFile } from "./app/settingsPanels";
 import { QUAKE_COLOR_SCHEMES, getLongPeriodStyleFromScheme, QuakeColorSchemeContext, REALTIME_API_BASE_URL, loadStoredQuakeColorScheme, saveQuakeColorScheme } from "./app/colorSchemes";
 import { loadStoredMaxZoom, saveMaxZoom } from "./app/settingsStorage";
@@ -315,7 +314,8 @@ export default function App() {
   const tokens = themeContextValue.tokens;
 
   // ステータスバー周りの塗り色（theme-color）を、アプリ側で選んだ
-  // テーマのページ背景色に合わせる。index.htmlのmedia付きmetaは
+  // テーマの地図背景色（海の色、上書き込み）に合わせる。
+  // index.htmlのmedia付きmetaは
   // 起動直後の初期値で、手動テーマ選択とは食い違うことがあるため、
   // 全てのtheme-color metaを現在の色へ書き換える。
   useEffect(() => {
@@ -325,12 +325,6 @@ export default function App() {
       meta.setAttribute("content", color);
     });
   }, [tokens]);
-
-  // 画面上端の薄い帯（iOSスタンドアロンPWAのぼかし対策、topEdge.js）。
-  // ?mq-top-band-preview=1 は見た目確認用。
-  const topBandPreview = typeof window !== "undefined"
-    && new URLSearchParams(window.location.search).get("mq-top-band-preview") === "1";
-  const showTopEdgeBand = shouldShowTopEdgeBand({ standalone: isStandalonePwa, preview: topBandPreview });
 
   // 震度配色。設定タブの「地震」→「震度配色」から切り替える。
   // 選択したスキームはlocalStorageに保存し、次回起動時も復元する。
@@ -3670,7 +3664,6 @@ export default function App() {
     <NowcastColorSchemeContext.Provider value={nowcastColorScheme}>
       <GlobalStyles tokens={themeContextValue.tokens}/>
       <Filters/>
-      {showTopEdgeBand && <TopEdgeBand tokens={tokens}/>}
 
       {!isConsentUpToDate(consent) && (
         <ConsentGate storedConsent={consent} onAgree={handleAgreeConsent}/>
