@@ -7,7 +7,11 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // 新しい版は勝手に切り替えず待機させ、画面下部の更新バナーで
+      // 知らせて「更新」を押したときだけ適用する（src/app/swUpdate.js）。
+      // 登録もアプリ側で行うため、自動注入の登録スクリプトは出さない。
+      registerType: 'prompt',
+      injectRegister: false,
       // licenses/*.txt: 設定画面で表示するフォントのライセンス全文(オフラインでも読めるように事前キャッシュする)
       includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'licenses/*.txt'],
       manifest: {
@@ -26,6 +30,11 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // 待機中の新しいSWは、バナーの「更新」から SKIP_WAITING を
+        // 受けたときだけ有効化する。初回インストール時はすぐ制御下に
+        // 入れるよう clientsClaim は有効のままにする。
+        skipWaiting: false,
+        clientsClaim: true,
         // P2P地震情報APIなど外部APIへのfetchはキャッシュしない。
         // 地震情報はリアルタイム性が命なので、Service Workerが古いキャッシュを
         // 返して「新しい地震が来たのに古い情報が表示され続ける」事態を避ける。

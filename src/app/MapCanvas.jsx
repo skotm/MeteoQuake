@@ -5,7 +5,7 @@ import { registerRiskProtocol, riskProtocolUrl } from "./weather/risk";
 import { registerAmedasImages } from "./amedasIcons";
 import { getTileStatus, onTileRetry, retryAllTiles, subscribeTileStatus } from "./weather/tileFetch";
 import { buildWarningAreaColorExpr, buildWarningAreasGeoJson, loadWarningAreasFullGeoJson } from "./warnings";
-import { useRef, useState, useContext, useEffect } from "react";
+import { useRef, useState, useContext, useEffect, useLayoutEffect } from "react";
 import { AnalysisRunner, shouldUseAnalysisWorker } from "../analysis/analysisRunner";
 import { AreaFillCoordinator } from "./areaFillState";
 import { P_WAVE_SPEED_KM_S as EPICENTER_ESTIMATE_P_WAVE_SPEED_KM_S, S_WAVE_SPEED_KM_S as EPICENTER_ESTIMATE_S_WAVE_SPEED_KM_S } from "../engines/shakeTestSimulation";
@@ -30,6 +30,7 @@ import { aggregateByCity, buildCityFillData, cityFillOpacityExpr } from "./cityF
 import { buildTsunamiAreaColorExpr } from "./tsunamiData";
 import { TSUNAMI_ICON_BORDER, tsunamiBarWidthForZoom, tsunamiStationIconId } from "./mapIcons";
 import { Glass } from "./glass";
+import { balanceChipLines, formatInstrumental, formatPga, instrumentalToIntensityKey, pgaBinIndex, pgaColor } from "./stationMetric";
 
 
 const EMPTY_LP_AREAS = [];
@@ -72,15 +73,33 @@ function enforceFrameCap(map, prefix, keepKeys, cap) {
 }
 
 // 観測点チップの2行目。「震度5弱 ・ 東京都 千代田区」の形。
+// 計測震度・最大加速度がある観測点(地震月報ナビ由来)では後ろに併記する。
 function stationChipSub(p) {
   const key = p.intensityKey;
   const label = key === "5u" ? "震度 未入電" : `震度${INTENSITY_LABEL[key] ?? key}`;
   const place = [p.pref, p.city].filter(Boolean).join(" ");
-  return place ? `${label} ・ ${place}` : label;
+  const metric = [
+    formatInstrumental(p.instrumentalIntensity) != null ? `計測震度 ${formatInstrumental(p.instrumentalIntensity)}` : null,
+    formatPga(p.pgaGal) != null ? `最大加速度 ${formatPga(p.pgaGal)} gal` : null,
+  ].filter(Boolean).join(" ・ ");
+  return [place ? `${label} ・ ${place}` : label, metric].filter(Boolean).join(" ・ ");
+}
+
+
+// 観測点チップの文言幅を測る(折り返し後の最長行に箱の幅を合わせるため)。
+let chipMeasureCtx = null;
+function measureChipText(text, font) {
+  if (typeof document === "undefined") return text.length * 11;
+  if (!chipMeasureCtx) chipMeasureCtx = document.createElement("canvas").getContext("2d");
+  if (!chipMeasureCtx) return text.length * 11;
+  chipMeasureCtx.font = font;
+  return chipMeasureCtx.measureText(text).width;
 }
 
 export function MapCanvas({
   onReady, stationPoints, stationFocusRequest, maxZoom = 9, hypocenters, isWide,
+  // 観測点の表示モード: "intensity"(震度アイコン) | "instrumental"(計測震度) | "pga"(最大加速度)
+  stationPointMode = "intensity",
   quakeTimeStr, maxIntensityKey, estIntensityEnabled, areaFillEnabled,
   // 市区町村単位の震度塗り(ズームを上げると細分区域塗りから切り替わる)。
   // quakeCityFillEligibleは、旧震度階級の地震・テスト配信ではfalse(従来どおり細分区域塗りのまま)。
@@ -212,6 +231,9 @@ export function MapCanvas({
   // 観測点をクリックした時に出す名前チップ。位置は地図の動きに追従させる(画面座標をposに持つ)。
   const [stationChip, setStationChip] = useState(null); // { lng, lat, title, sub, intensityKey }
   const [stationChipPos, setStationChipPos] = useState(null);
+  // チップ実寸(折り返し後の幅・高さ)。画面端ではみ出さないよう位置を寄せるのに使う。
+  const stationChipRef = useRef(null);
+  const [stationChipSize, setStationChipSize] = useState(null);
 
   // リアルタイムタブで観測点をタップした時に選択される観測点(id/name/intensity等)。
   // BottomDock側の詳細カード表示に使う。onSelectEpicenterPoint等とは異なり、
@@ -487,6 +509,31 @@ export function MapCanvas({
               "icon-ignore-placement": true,
               // 震度が大きいほど後(=前面)に描画されるよう、sort-keyに震度の並び順を使う。
               "symbol-sort-key": ["get", "sortOrder"],
+            },
+          });
+
+          // 計測震度/最大加速度モード専用の円レイヤー(station-pointsソース共用)。
+          // 色・大きさ・濃さはfeatureのmetric*プロパティで渡す。表示/非表示は
+          // stationPointModeのuseEffectで震度アイコンと排他に切り替える。
+          map.addLayer({
+            id: "station-metric-points",
+            type: "circle",
+            source: "station-points",
+            layout: { visibility: "none" },
+            paint: {
+              "circle-color": ["get", "metricColor"],
+              "circle-opacity": ["get", "metricOpacity"],
+              // zoom式は最上位のinterpolateでなければならないため、各段でmetricScaleを掛ける。
+              "circle-radius": [
+                "interpolate", ["linear"], ["zoom"],
+                4, ["*", 3, ["get", "metricScale"]],
+                7, ["*", 5.5, ["get", "metricScale"]],
+                9, ["*", 8, ["get", "metricScale"]],
+                11, ["*", 11, ["get", "metricScale"]],
+                14, ["*", 16, ["get", "metricScale"]],
+              ],
+              "circle-stroke-color": "rgba(255,255,255,0.85)",
+              "circle-stroke-width": 1,
             },
           });
 
@@ -1329,7 +1376,7 @@ export function MapCanvas({
             const r = 8; // 指でも当てやすいよう、少し広めの当たり判定
             const hits = map.queryRenderedFeatures(
               [[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]],
-              { layers: ["station-points-symbol"] }
+              { layers: ["station-points-symbol", "station-metric-points"].filter(id => map.getLayer(id) && map.getLayoutProperty(id, "visibility") !== "none") }
             );
             if (!hits.length) { setStationChip(null); return; }
             // 重なっていたら、震度の大きい(前面の)ものを優先
@@ -1646,27 +1693,78 @@ export function MapCanvas({
     const areaSource = map.getSource("area-points");
     if (!stationSource || !areaSource) return;
 
-    const toFeature = (p) => ({
-      type: "Feature",
-      geometry: { type: "Point", coordinates: [p.longitude, p.latitude] },
-      properties: {
-        intensityKey: STATION_ICON_KEYS.includes(p.intensityKey) ? p.intensityKey : "0",
-        sortOrder: STATION_ICON_KEYS.indexOf(p.intensityKey),
-        name: String(p.addr || "").replace(/[*＊]/g, "").trim(),
-        pref: p.pref || "",
-        city: p.city || "",
-      },
-    });
+    const toFeature = (p) => {
+      // 計測震度/最大加速度モード用の色・大きさ・濃さ。
+      // 計測震度は震度配色スキームを階級相当で引き、最大加速度は対数区間の紫系。
+      // 値が無い点は薄い灰色の小さい点にして、無いことが分かるようにする。
+      let metricColor = "rgba(140,140,150,0.9)";
+      let metricScale = 0.55;
+      let metricOpacity = 0.35;
+      let metricSort = -1;
+      if (stationPointMode === "instrumental") {
+        const key = instrumentalToIntensityKey(p.instrumentalIntensity);
+        if (key) {
+          metricColor = (colorScheme.colors[key] || colorScheme.colors["0"]).bg;
+          metricScale = 0.7 + STATION_ICON_KEYS.indexOf(key) * 0.06;
+          metricOpacity = 0.92;
+          metricSort = p.instrumentalIntensity;
+        }
+      } else if (stationPointMode === "pga") {
+        const c = pgaColor(p.pgaGal);
+        if (c) {
+          metricColor = c;
+          metricScale = 0.65 + pgaBinIndex(p.pgaGal) * 0.11;
+          metricOpacity = 0.92;
+          metricSort = Math.log10(Math.max(p.pgaGal, 0.01));
+        }
+      }
+      return {
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [p.longitude, p.latitude] },
+        properties: {
+          intensityKey: STATION_ICON_KEYS.includes(p.intensityKey) ? p.intensityKey : "0",
+          sortOrder: STATION_ICON_KEYS.indexOf(p.intensityKey),
+          name: String(p.addr || "").replace(/[*＊]/g, "").trim(),
+          pref: p.pref || "",
+          city: p.city || "",
+          instrumentalIntensity: typeof p.instrumentalIntensity === "number" ? p.instrumentalIntensity : null,
+          pgaGal: typeof p.pgaGal === "number" ? p.pgaGal : null,
+          metricColor, metricScale, metricOpacity, metricSort,
+        },
+      };
+    };
 
     const resolvedPoints = stationMarkersVisible
       ? (stationPoints || []).filter(p => p.latitude != null && p.longitude != null)
       : [];
     const stationFeatures = resolvedPoints.filter(p => !p.isArea).map(toFeature);
+    if (stationPointMode === "instrumental" || stationPointMode === "pga") {
+      stationFeatures.sort((a, b) => (a.properties.metricSort ?? -1) - (b.properties.metricSort ?? -1));
+    }
     const areaFeatures = resolvedPoints.filter(p => p.isArea).map(toFeature);
 
     stationSource.setData({ type: "FeatureCollection", features: stationFeatures });
     areaSource.setData({ type: "FeatureCollection", features: areaFeatures });
-  }, [stationPoints, status, stationMarkersVisible]);
+  }, [stationPoints, status, stationMarkersVisible, stationPointMode, colorScheme]);
+
+  // 計測震度/最大加速度モードでは震度アイコンの代わりに円レイヤーを出す(排他)。
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || status !== "ready") return;
+    const metric = stationPointMode === "instrumental" || stationPointMode === "pga";
+    try {
+      if (map.getLayer("station-points-symbol")) {
+        map.setLayoutProperty("station-points-symbol", "visibility", metric ? "none" : "visible");
+      }
+      if (map.getLayer("station-metric-points")) {
+        map.setLayoutProperty("station-metric-points", "visibility", metric ? "visible" : "none");
+      }
+      if (map.getLayer("area-points-symbol")) {
+        map.setLayoutProperty("area-points-symbol", "visibility", metric ? "none" : "visible");
+      }
+    } catch { /* ignore */ }
+    setStationChip(null);
+  }, [stationPointMode, status]);
 
   // 最大ズームレベルの設定。現在のズームが上限を超えていたら、MapLibreが上限まで戻す。
   useEffect(() => {
@@ -1690,6 +1788,15 @@ export function MapCanvas({
     return () => { map.off("move", update); };
   }, [stationChip, status]);
 
+  // チップの実寸を測る(文言が変わるたび)。折り返しで高さが増えても
+  // 画面端・上端からはみ出さないよう、描画位置のクランプに使う。
+  useLayoutEffect(() => {
+    const el = stationChipRef.current;
+    if (!stationChip || !el) { setStationChipSize(null); return; }
+    const size = { w: el.offsetWidth, h: el.offsetHeight };
+    setStationChipSize(prev => (prev && prev.w === size.w && prev.h === size.h) ? prev : size);
+  }, [stationChip, stationChipPos]);
+
   // 各地の震度の表で観測点名をタッチした時: その観測点へズームして、名前のチップを出す。
   useEffect(() => {
     const map = mapRef.current;
@@ -1711,7 +1818,7 @@ export function MapCanvas({
     const name = String(hit.addr || "").replace(/[*＊]/g, "").trim();
     setStationChip({
       lng, lat, title: name,
-      sub: stationChipSub({ intensityKey: STATION_ICON_KEYS.includes(hit.intensityKey) ? hit.intensityKey : "0", pref: hit.pref, city: hit.city }),
+      sub: stationChipSub({ intensityKey: STATION_ICON_KEYS.includes(hit.intensityKey) ? hit.intensityKey : "0", pref: hit.pref, city: hit.city, instrumentalIntensity: hit.instrumentalIntensity, pgaGal: hit.pgaGal }),
       intensityKey: hit.intensityKey,
     });
   }, [stationFocusRequest]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -3912,18 +4019,58 @@ export function MapCanvas({
             border: "2px solid rgba(255,255,255,0.95)", boxShadow: "0 0 0 1px rgba(0,0,0,0.35)",
             pointerEvents: "none", zIndex: 19,
           }}/>
-          <div style={{
-            position: "absolute", left: stationChipPos.x, top: stationChipPos.y,
-            transform: "translate(-50%, -100%) translateY(-22px)",
+          {(() => {
+            // 折り返し後の実寸で、画面端・上端からはみ出さない位置に寄せる。
+            // 上に置く余白が無い時は観測点の下に出す。
+            const cw = containerRef.current?.clientWidth ?? 0;
+            const chipW = stationChipSize?.w ?? 0;
+            const chipH = stationChipSize?.h ?? 0;
+            const margin = 8;
+            const left = cw > 0 && chipW > 0
+              ? Math.min(Math.max(stationChipPos.x, margin + chipW / 2), Math.max(margin + chipW / 2, cw - margin - chipW / 2))
+              : stationChipPos.x;
+            const above = stationChipPos.y - 22 - chipH >= margin;
+            // 箱の幅は折り返し後の最長行に合わせる(左右の無駄な余白を無くす)。
+            // 区切り「・」単位の断片幅を測り、最小行数で最長行が最小になる行分けにする。
+            const chipPadX = 10;
+            const maxChipW = Math.min(320, cw > 0 ? cw - margin * 2 : 320);
+            const maxInnerW = Math.max(40, maxChipW - chipPadX * 2);
+            const fontFamily = typeof document !== "undefined" ? getComputedStyle(document.body).fontFamily : "sans-serif";
+            const subSegs = String(stationChip.sub || "").split(" ・ ");
+            const segTexts = subSegs.map((seg, i) => i < subSegs.length - 1 ? `${seg} ・` : seg);
+            // letter-spacing分などcanvas測定との差を見込んで少し足す(足りないと行内で再折り返しする)
+            const segWidths = segTexts.map(t => Math.ceil(measureChipText(t, `11px ${fontFamily}`)) + 3);
+            const balanced = balanceChipLines(segWidths, maxInnerW, 4);
+            const titleW = Math.ceil(measureChipText(stationChip.title || "", `700 12.5px ${fontFamily}`)) + 2;
+            const chipWidth = Math.min(maxChipW, Math.max(balanced.width, titleW) + chipPadX * 2);
+            return (
+          <div ref={stationChipRef} style={{
+            position: "absolute", left, top: stationChipPos.y,
+            transform: above ? "translate(-50%, -100%) translateY(-22px)" : "translate(-50%, 22px)",
             pointerEvents: "none", zIndex: 20,
-            padding: "6px 10px", borderRadius: 10,
+            padding: `6px ${chipPadX}px`, borderRadius: 10,
             background: mode === "dark" ? "rgba(28,28,30,0.92)" : "rgba(255,255,255,0.95)",
             boxShadow: "0 2px 10px rgba(0,0,0,0.35)",
-            color: tokens.text, fontSize: 11, lineHeight: 1.4, whiteSpace: "nowrap", maxWidth: 240,
+            color: tokens.text, fontSize: 11, lineHeight: 1.4,
+            // 長い文言(計測震度・最大加速度併記)は画面幅内に収めて折り返し、
+            // 箱の幅は折り返し後の最長行に合わせる。
+            width: chipWidth,
+            overflowWrap: "anywhere",
           }}>
-            <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 2, overflow: "hidden", textOverflow: "ellipsis" }}>{stationChip.title}</div>
-            <div style={{ opacity: 0.8 }}>{stationChip.sub}</div>
+            <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{stationChip.title}</div>
+            <div style={{ opacity: 0.8 }}>
+              {balanced.lines.map((line, li) => (
+                // 区切り「・」の位置でだけ行を変え、語の途中では切らない。
+                <div key={li}>
+                  {line.map((i, k) => (
+                    <span key={i} style={{ display: "inline-block", maxWidth: "100%", marginRight: k < line.length - 1 ? 4 : 0 }}>{segTexts[i]}</span>
+                  ))}
+                </div>
+              ))}
+            </div>
           </div>
+            );
+          })()}
         </>
       )}
 
