@@ -14,12 +14,11 @@ export const UPDATE_VISIBILITY_THROTTLE_MS = 15 * 60 * 1000;
 
 /**
  * バナーを出すか。初回インストール（まだ制御している worker が無い）
- * では出さず、待機中の新しい worker があるときだけ出す。×で閉じた
- * worker については、そのセッションでは再表示しない（次に開いたとき
- * まだ未更新なら、待機中の worker として再び知らせる）。
+ * では出さず、待機中の新しい worker があるときだけ出す。閉じる手段は
+ * 無く、更新するまで出続ける。
  */
-export function shouldShowUpdate({ hasController, hasWaiting, dismissed = false }) {
-  return Boolean(hasController && hasWaiting && !dismissed);
+export function shouldShowUpdate({ hasController, hasWaiting }) {
+  return Boolean(hasController && hasWaiting);
 }
 
 /** 画面復帰時の更新確認をしてよいか（スロットル）。 */
@@ -29,7 +28,7 @@ export function shouldCheckForUpdate(lastCheckedAt, now, throttleMs = UPDATE_VIS
 
 /**
  * 緊急時など、バナーを一時的に隠すべきか。隠している間も待機中の
- * worker は保持し、条件が解けたら再び出す（×で閉じた扱いにはしない）。
+ * worker は保持し、条件が解けたら再び出す。
  * - EEW表示中: 速報の邪魔をしない
  * - 同意ゲート表示中: 同意操作を邪魔しない
  * - 表示領域の編集中: 全画面の編集操作を邪魔しない
@@ -43,44 +42,76 @@ export const UPDATE_BANNER_HEIGHT_PX = 42;
 /** バナーとフローティング（シート／パネル）の間のすき間(px)。 */
 export const UPDATE_BANNER_GAP_PX = 10;
 
+/** 時刻表示チップのおおよその高さ(px)。積み上げが収まるかの判定用。 */
+export const TIME_CHIP_HEIGHT_PX = 30;
+/** バナー左端の画面左からの距離(px)。時刻チップ（left:14）と揃える。 */
+export const UPDATE_BANNER_LEFT_PX = 14;
+
 /**
  * 更新バナーの配置（fixed の位置指定）。フローティングの中ではなく
  * 外に浮かせるため、フローティング要素（[data-floating-panel]）の
- * 実測矩形を基準にする。
- * - 縦画面: シート上端の10px上に置く。シートが高くて上に入り切らない
- *   ときだけ画面上端（safe-areaの下）に寄せ、画面外へ出さない。
- * - 広い画面: 左のパネルの右側（地図側）の右下に置く。
- * - 実測できないときは従来位置（タブバーの上／右下）へ落とす。
+ * 実測矩形を基準にする。積み順は下から シート → 更新バナー →
+ * 時刻表示チップ で、チップはバナー表示中だけ上へずれる
+ * （updateBannerChipLiftPx）。
+ * - 縦画面: シート上端の10px上、画面左寄せ。バナー＋チップの
+ *   積み上げがシートの上に収まらないときだけ画面上端
+ *   （safe-areaの下）に寄せ、画面外へ出さない。
+ * - 広い画面: 左のパネルの右側（地図側）の左下。時刻チップも
+ *   同じ左下にあるため、チップがバナーの上に積まれる。
+ * - 実測できないときは従来位置（タブバーの上／左下）へ落とす。
  */
 export function updateBannerPlacement({ isWide = false, panelRect = null, viewportHeight = 0, isStandalonePwa = false } = {}) {
   if (isWide) {
     return panelRect
-      ? { left: Math.round(panelRect.right) + 12, right: 16, bottom: 16, justifyContent: "flex-end" }
-      : { left: 16, right: 16, bottom: 16, justifyContent: "flex-end" };
+      ? { left: Math.round(panelRect.right) + 12, right: 16, bottom: 16, justifyContent: "flex-start" }
+      : { left: 16, right: 16, bottom: 16, justifyContent: "flex-start" };
   }
   if (panelRect && viewportHeight > 0) {
-    // バナー42px＋すき間10px＋上端余白8pxがシートの上に収まるか
-    if (panelRect.top >= UPDATE_BANNER_HEIGHT_PX + UPDATE_BANNER_GAP_PX + 8) {
+    // シートの上に すき間10＋バナー42＋すき間10＋チップ30＋上端余白8 が収まるか
+    const stackHeight = UPDATE_BANNER_GAP_PX + UPDATE_BANNER_HEIGHT_PX
+      + UPDATE_BANNER_GAP_PX + TIME_CHIP_HEIGHT_PX + 8;
+    if (panelRect.top >= stackHeight) {
       return {
-        // 右端はシート右上に浮く検索ボタン等と重ならないよう空ける
-        left: 16, right: 76,
+        // 左寄せ。右端はシート右上に浮く検索ボタン等と重ならないよう空ける
+        // （バナー幅は文言＋ボタンで約260pxのため通常は届かない）
+        left: UPDATE_BANNER_LEFT_PX, right: 76,
         bottom: Math.round(viewportHeight - panelRect.top) + UPDATE_BANNER_GAP_PX,
-        justifyContent: "center",
+        justifyContent: "flex-start",
       };
     }
     return {
-      left: 16, right: 76,
+      left: UPDATE_BANNER_LEFT_PX, right: 76,
       top: "calc(env(safe-area-inset-top) + 8px)",
-      justifyContent: "center",
+      justifyContent: "flex-start",
     };
   }
   return {
-    left: 16, right: 16,
+    left: UPDATE_BANNER_LEFT_PX, right: 76,
     bottom: isStandalonePwa
       ? "calc(env(safe-area-inset-bottom) + 74px)"
       : "calc(env(safe-area-inset-bottom) + 94px)",
-    justifyContent: "center",
+    justifyContent: "flex-start",
   };
+}
+
+/**
+ * バナー表示中に時刻表示チップを上へずらす量(px)。バナーの上に
+ * すき間10pxで積むための量で、チップ側はCSS変数
+ * --mq-update-banner-lift 経由で受け取る（バナーが消えれば0に戻る）。
+ * - 縦画面: チップ通常位置の下端はシート上端の8px上、バナー上端は
+ *   シート上端の52px上（すき間10＋高さ42）なので、ずらし量は
+ *   52＋10−8＝54px。積み上げが収まらずバナーが画面上端へ寄る
+ *   場合は、チップを動かさない（通常位置のままバナーの下に残る）。
+ * - 広い画面: チップもバナーも下端16px基準なので 42＋10＝52px。
+ */
+export function updateBannerChipLiftPx({ isWide = false, panelRect = null, viewportHeight = 0 } = {}) {
+  if (isWide) return UPDATE_BANNER_HEIGHT_PX + UPDATE_BANNER_GAP_PX;
+  if (!panelRect || viewportHeight <= 0) return 0;
+  const stackHeight = UPDATE_BANNER_GAP_PX + UPDATE_BANNER_HEIGHT_PX
+    + UPDATE_BANNER_GAP_PX + TIME_CHIP_HEIGHT_PX + 8;
+  return panelRect.top >= stackHeight
+    ? UPDATE_BANNER_GAP_PX + UPDATE_BANNER_HEIGHT_PX + UPDATE_BANNER_GAP_PX - 8
+    : 0;
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   isUpdateBannerSuppressed,
   shouldCheckForUpdate,
   shouldShowUpdate,
+  updateBannerChipLiftPx,
   updateBannerPlacement,
   watchForServiceWorkerUpdate,
 } from "../src/app/swUpdate.js";
@@ -16,8 +17,6 @@ test("バナー表示判定: 待機中workerがあり制御中workerがいる時
   // 初回インストール（制御中workerなし）では出さない
   assert.equal(shouldShowUpdate({ hasController: false, hasWaiting: true }), false);
   assert.equal(shouldShowUpdate({ hasController: true, hasWaiting: false }), false);
-  // ×で閉じたworkerはそのセッションでは再表示しない
-  assert.equal(shouldShowUpdate({ hasController: true, hasWaiting: true, dismissed: true }), false);
 });
 
 test("画面復帰時の更新確認スロットル: 15分", () => {
@@ -154,28 +153,55 @@ test("SW非対応環境では何もせずnullを返す", () => {
   assert.equal(watcher, null);
 });
 
-test("バナー配置: 縦画面はシート上端の10px上に浮かせる", () => {
+test("バナー配置: 縦画面はシート上端の10px上・左寄せ", () => {
   // シート上端が画面上から500px（画面高844）→ 下端から354px
   const p = updateBannerPlacement({ panelRect: { top: 500, right: 374 }, viewportHeight: 844 });
   assert.equal(p.bottom, 844 - 500 + 10);
   assert.equal(p.top, undefined);
+  assert.equal(p.left, 14);
+  assert.equal(p.justifyContent, "flex-start");
 });
 
-test("バナー配置: シートが高すぎる時は画面上端に寄せて画面外に出さない", () => {
-  const p = updateBannerPlacement({ panelRect: { top: 30, right: 374 }, viewportHeight: 844 });
+test("バナー配置: 積み上げが収まらない時は画面上端に寄せて画面外に出さない", () => {
+  const p = updateBannerPlacement({ panelRect: { top: 90, right: 374 }, viewportHeight: 844 });
   assert.equal(p.bottom, undefined);
   assert.match(String(p.top), /safe-area-inset-top/);
+  assert.equal(p.justifyContent, "flex-start");
 });
 
-test("バナー配置: 広い画面は左パネルの右側（地図側）に出す", () => {
+test("バナー配置: 広い画面は左パネルの右側（地図側）の左下", () => {
   const p = updateBannerPlacement({ isWide: true, panelRect: { top: 16, right: 456 }, viewportHeight: 800 });
   assert.equal(p.left, 468);
   assert.equal(p.bottom, 16);
+  assert.equal(p.justifyContent, "flex-start");
 });
 
 test("バナー配置: 実測できない時は従来位置に落とす", () => {
   const p = updateBannerPlacement({ viewportHeight: 844 });
   assert.match(String(p.bottom), /safe-area-inset-bottom/);
+  assert.equal(p.left, 14);
+  assert.equal(p.justifyContent, "flex-start");
   const wide = updateBannerPlacement({ isWide: true, viewportHeight: 800 });
   assert.equal(wide.bottom, 16);
+  assert.equal(wide.justifyContent, "flex-start");
+});
+
+test("時刻チップのずらし: 縦画面はバナーの10px上へ積む分だけ上げる", () => {
+  // チップ通常位置の下端はシート上端の8px上、バナー上端は52px上
+  assert.equal(updateBannerChipLiftPx({
+    panelRect: { top: 500, right: 374 }, viewportHeight: 844,
+  }), 54);
+});
+
+test("時刻チップのずらし: 積み上げが収まらない時は動かさない", () => {
+  assert.equal(updateBannerChipLiftPx({
+    panelRect: { top: 90, right: 374 }, viewportHeight: 844,
+  }), 0);
+  assert.equal(updateBannerChipLiftPx({ panelRect: null, viewportHeight: 844 }), 0);
+});
+
+test("時刻チップのずらし: 広い画面はバナー高さ＋すき間分上げる", () => {
+  assert.equal(updateBannerChipLiftPx({
+    isWide: true, panelRect: { top: 16, right: 456 }, viewportHeight: 800,
+  }), 52);
 });
