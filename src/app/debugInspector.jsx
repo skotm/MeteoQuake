@@ -177,6 +177,10 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
     ? findEpicenterNameByPoint(epicenterNames, est.lat, est.lon) : null;
   const lastDetectedAt = selected?.detections?.length
     ? Math.max(...selected.detections.map(d => d.detectedAt ?? 0)) : null;
+  const confColor = est?.confidence == null ? text
+    : est.confidence >= 0.7 ? (ink === "255,255,255" ? "#30D158" : "#248A3D")
+    : est.confidence >= 0.4 ? (ink === "255,255,255" ? "#FF9F0A" : "#B25E00")
+    : (ink === "255,255,255" ? "#FF453A" : "#D70015");
   const elapsedSec = est?.originTime != null
     ? Math.max(0, ((replayPlayer?.loaded ? (lastDetectedAt ?? est.originTime) : Date.now()) - est.originTime) / 1000)
     : null;
@@ -237,57 +241,51 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
         aria-expanded={expanded}
         style={{
           display: "block", width: "100%", textAlign: "left", background: "none",
-          border: "none", color: "inherit", padding: "12px 14px 11px", cursor: "pointer",
+          border: "none", color: "inherit", padding: "10px 12px 9px", cursor: "pointer",
         }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
-          <span style={{ fontSize: 12, fontWeight: 600, color: dim }}>
+          <span style={{ fontSize: 11, fontWeight: 600, color: dim }}>
             デバッグ · {modeLabel}
           </span>
           <span style={{ fontSize: 12, color: faint }}>{eewActive ? "EEW中は最小表示" : expanded ? "閉じる ∧" : "詳細 ∨"}</span>
         </div>
         {summary ? (
           <>
-            <div style={{ marginTop: 6, fontSize: 13, color: dim }}>
-              <b style={{ color: text }}>イベント{summary.id}</b>
-              {placeName ? `　${placeName}` : ""}
-              {"　"}{summary.confirmed ? "検知中" : "未確定"} {summary.pointCount}点
-              {elapsedSec != null ? `　発生+${elapsedSec.toFixed(0)}秒` : ""}
-              {otherCount > 0 ? `　他${otherCount}イベント` : ""}
+            <div style={{ marginTop: 4, fontSize: 13, color: dim, display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
+              <b style={{ color: text, fontSize: 17, fontWeight: 800 }}>{placeName ?? `イベント${summary.id}`}</b>
+              <span style={{ whiteSpace: "nowrap" }}>
+                {summary.pointCount}点
+                {elapsedSec != null ? `　発生+${elapsedSec.toFixed(0)}秒` : ""}
+                {otherCount > 0 ? `　他${otherCount}件` : ""}
+              </span>
             </div>
-            <div style={{ display: "flex", alignItems: "baseline", gap: 14, marginTop: 2, flexWrap: "wrap" }}>
-              <span style={{ fontSize: 24, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
+            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, marginTop: 1 }}>
+              <span style={{ fontSize: 32, fontWeight: 800, lineHeight: 1.15, fontVariantNumeric: "tabular-nums" }}>
                 {est?.magnitude != null ? `M${est.magnitude.toFixed(1)}${est.magnitudeBound === "high" ? "+" : est.magnitudeBound === "low" ? "−" : ""}` : "M—"}
               </span>
               <span style={{ fontSize: 13, color: dim }}>
-                深さ <b style={{ color: text, fontSize: 15 }}>{fmt(est?.depthKm, 0, "km")}</b>
+                深さ <b style={{ color: text, fontSize: 17 }}>{fmt(est?.depthKm, 0, "km")}</b>
               </span>
               <span style={{ fontSize: 13, color: dim }}>
-                信頼度 <b style={{ color: text, fontSize: 15 }}>{fmt(est?.confidence, 2)}</b>
+                信頼度 <b style={{ color: confColor, fontSize: 17 }}>{fmt(est?.confidence, 2)}</b>
               </span>
             </div>
-            {!expanded && !eewActive && (
-              <div style={{ display: "flex", gap: 16, marginTop: 5, fontSize: 12.5, color: dim, flexWrap: "wrap" }}>
-                <span>RMS <b style={{ color: text }}>{est?.timeRmsMs != null ? `${(est.timeRmsMs / 1000).toFixed(2)}秒` : "—"}</b></span>
-                <span>一意性 <b style={{ color: text }}>{est ? (est.uniquenessConfirmed ? "確定" : "未確定") : "—"}</b></span>
-                <span>収束 <b style={{ color: text }}>{est ? (est.confirmed ? "済" : "前") : "—"}</b></span>
-              </div>
-            )}
-          </>
+                      </>
         ) : (
           <div style={{ marginTop: 6, fontSize: 13, color: dim }}>検知イベントなし</div>
         )}
         {!expanded && !eewActive && lastLog && (
-          <div style={{ marginTop: 8, fontSize: 12, color: dim }}>
+          <div style={{ marginTop: 5, fontSize: 12, color: dim }}>
             {clockLabel(lastLog.at)}　<b style={{ color: text }}>イベント{lastLog.eventId}</b> {lastLog.text}
           </div>
         )}
       </button>
 
       {expanded && !eewActive && (
-        <div style={{ padding: "0 14px 14px" }}>
-          {snapshot.events.length > 0 && (
-            <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 4 }}>
+        <div style={{ padding: "0 12px 12px" }}>
+          {snapshot.events.length > 1 && (
+            <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2, marginTop: 4 }}>
               {snapshot.events.map(ev => {
                 const isSel = selected && ev.id === selected.id;
                 return (
@@ -315,26 +313,28 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
             <>
               <Section title="推定" faint={faint}>
                 <Rows divider={divider} faint={faint} rows={[
-                  ["緯度・経度", est?.lat != null ? `${est.lat.toFixed(2)}, ${est.lon.toFixed(2)}` : "—"],
-                  ["使用点数", est?.estimationPointCount != null ? `${est.estimationPointCount} / ${summary.pointCount}点` : "—"],
-                  ["到達時刻RMS", est?.timeRmsMs != null ? `${(est.timeRmsMs / 1000).toFixed(2)}秒` : "—"],
-                  ["誤差レベル", fmt(est?.errorLevel, 2)],
-                  ["方位角ギャップ", fmt(est?.azimuthalGapDeg, 0, "°")],
-                  ["安定時間", est?.stableForMs != null ? `${(est.stableForMs / 1000).toFixed(1)}秒` : "—"],
-                  ["採用パス", est ? (est.globalPass ? "全体" : est.widePass ? "広域" : "通常") : "—"],
-                  ["発生時刻", est?.originTime != null ? clockLabel(est.originTime) : "—"],
+                  ["位置", est?.lat != null ? `${est.lat.toFixed(2)}, ${est.lon.toFixed(2)}` : "—"],
+                  ["使用", est?.estimationPointCount != null ? `${est.estimationPointCount} / ${summary.pointCount}点` : "—"],
+                  ["RMS", est?.timeRmsMs != null ? `${(est.timeRmsMs / 1000).toFixed(2)}秒` : "—"],
+                  ["誤差", est?.errorLevel == null ? "—" : Math.abs(est.errorLevel) >= 10000 ? est.errorLevel.toExponential(1) : est.errorLevel.toFixed(2)],
+                  ["方位角", fmt(est?.azimuthalGapDeg, 0, "°")],
+                  ["安定", est?.stableForMs != null ? `${(est.stableForMs / 1000).toFixed(1)}秒` : "—"],
+                  ["パス", est ? (est.globalPass ? "全体" : est.widePass ? "広域" : "通常") : "—"],
+                  ["発生", est?.originTime != null ? clockLabel(est.originTime) : "—"],
                   ["深さ上限", est?.depthLimitKm != null ? `${est.depthLimitKm}km${est.depthKm >= est.depthLimitKm - 1 ? "（張り付き）" : ""}` : "なし"],
-                  ["M張り付き", est?.magnitudeBound === "high" ? "上限（以上）" : est?.magnitudeBound === "low" ? "下限（以下）" : "なし"],
+                  ["一意性", est ? (est.uniquenessConfirmed ? "確定" : "未確定") : "—"],
+                  ["収束", est ? (est.confirmed ? "済" : "前") : "—"],
+                  ["M端", est?.magnitudeBound === "high" ? "上限（以上）" : est?.magnitudeBound === "low" ? "下限（以下）" : "なし"],
                 ]} />
               </Section>
             </>
           )}
 
           {mergeReasons.length > 0 && (
-            <Section title="統合判定の理由" faint={faint}>
-              <div style={{ fontSize: 12.5, lineHeight: 1.65, color: dim }}>
+            <Section title="統合判定" faint={faint}>
+              <div style={{ fontSize: 12.5, lineHeight: 1.55, color: dim }}>
                 {mergeReasons.map(({ other, result }) => (
-                  <div key={other.id} style={{ padding: "5px 0" }}>
+                  <div key={other.id} style={{ padding: "2px 0" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                       <span>イベント{selected.id} × イベント{other.id}</span>
                       <b style={{ color: text }}>{result ? (result.merge ? "統合" : "統合しない") : "—"}</b>
@@ -350,10 +350,10 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
           )}
 
           {residuals.length > 0 && (
-            <Section title="観測点の残差（大きい順）" faint={faint}>
+            <Section title="残差" faint={faint}>
               <div style={{ fontSize: 12, color: dim, lineHeight: 1.7, fontVariantNumeric: "tabular-nums" }}>
                 {residuals.slice(0, 10).map(r => (
-                  <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "2px 0" }}>
+                  <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "1px 0" }}>
                     <span style={{ flex: "0 0 96px", whiteSpace: "nowrap" }}>{r.epiKm.toFixed(0)}km{r.intensity != null ? `・震度${r.intensity.toFixed(1)}` : ""}</span>
                     <span style={{ flex: 1, height: 4, borderRadius: 2, background: `rgba(${ink},0.1)`, overflow: "hidden" }}>
                       <span style={{ display: "block", height: "100%", width: `${Math.min(100, Math.abs(r.residualSec) / 5 * 100)}%`, background: `rgba(${ink},0.45)`, borderRadius: 2 }} />
@@ -372,7 +372,7 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
           )}
 
           {candidates.length > 0 && (
-            <Section title="候補点（残差RMSの格子評価）" faint={faint}>
+            <Section title="候補点" faint={faint}>
               <div style={{ fontSize: 12, color: dim, lineHeight: 1.7, fontVariantNumeric: "tabular-nums" }}>
                 {candidates.slice(0, 5).map((c, i) => (
                   <div key={i} style={{ display: "flex", justifyContent: "space-between" }}>
@@ -391,10 +391,10 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
               <Section title="検知" faint={faint}>
                 <Rows divider={divider} faint={faint} rows={[
                   ["点数", `${summary.pointCount}点`],
-                  ["最大震度（連続値）", fmt(summary.peakIntensity, 1)],
+                  ["最大震度", fmt(summary.peakIntensity, 1)],
                   ["中心", summary.centerLat != null ? `${summary.centerLat.toFixed(2)}, ${summary.centerLon.toFixed(2)}` : "—"],
-                  ["最初の検知", summary.firstDetectedAt != null ? clockLabel(summary.firstDetectedAt) : "—"],
-                  ["イベント作成", summary.createdAt != null ? clockLabel(summary.createdAt) : "—"],
+                  ["初検知", summary.firstDetectedAt != null ? clockLabel(summary.firstDetectedAt) : "—"],
+                  ["作成", summary.createdAt != null ? clockLabel(summary.createdAt) : "—"],
                 ]} />
               </Section>
           )}
@@ -425,7 +425,7 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
             {log.length === 0 ? (
               <div style={{ fontSize: 12.5, color: dim }}>まだ記録なし</div>
             ) : (
-              <div style={{ fontSize: 12, color: dim, lineHeight: 1.75, fontVariantNumeric: "tabular-nums" }}>
+              <div style={{ fontSize: 12, color: dim, lineHeight: 1.6, fontVariantNumeric: "tabular-nums" }}>
                 {[...log].slice(-30).reverse().map((entry, i) => (
                   <div key={`${entry.at}-${entry.eventId}-${i}`}>
                     <span style={{ color: faint, marginRight: 8 }}>{clockLabel(entry.at)}</span>
@@ -469,8 +469,8 @@ function DebugButton({ ink, text, active, onClick, children }) {
 
 function Section({ title, faint, children }) {
   return (
-    <div style={{ paddingTop: 16 }}>
-      <h3 style={{ margin: "0 0 8px", fontSize: 11, color: faint, fontWeight: 700, letterSpacing: "0.06em" }}>{title}</h3>
+    <div style={{ paddingTop: 12 }}>
+      <h3 style={{ margin: "0 0 5px", fontSize: 11, color: faint, fontWeight: 700, letterSpacing: "0.06em" }}>{title}</h3>
       {children}
     </div>
   );
@@ -478,11 +478,11 @@ function Section({ title, faint, children }) {
 
 function Rows({ rows, divider, faint }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 18px", fontSize: 13 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 14px", fontSize: 14 }}>
       {rows.map(([label, value]) => (
-        <div key={label} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "3px 0" }}>
-          <span style={{ color: faint }}>{label}</span>
-          <b style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{value}</b>
+        <div key={label} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "5px 0" }}>
+          <span style={{ color: faint, whiteSpace: "nowrap" }}>{label}</span>
+          <b style={{ fontSize: 15, fontWeight: 700, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{value}</b>
         </div>
       ))}
     </div>
