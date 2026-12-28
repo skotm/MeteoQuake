@@ -91,6 +91,7 @@ export function BottomDock({
   quakeFetchLimit, onChangeQuakeFetchLimit,
   stationListDisplayMode, onChangeStationListDisplayMode,
   experimentalFeaturesEnabled, onChangeExperimentalFeaturesEnabled,
+  debugInspectorEnabled = false, onChangeDebugInspectorEnabled = () => {},
   // realtimeApiToken, onChangeRealtimeApiToken, // 【廃止】APIトークン入力機能廃止に伴いコメントアウト
   replayPlayer,
   realtimeRisingEnabled, onChangeRealtimeRisingEnabled,
@@ -3272,6 +3273,8 @@ export function BottomDock({
                   onChangeStationListDisplayMode={onChangeStationListDisplayMode}
                   experimentalFeaturesEnabled={experimentalFeaturesEnabled}
                   onChangeExperimentalFeaturesEnabled={onChangeExperimentalFeaturesEnabled}
+                  debugInspectorEnabled={debugInspectorEnabled}
+                  onChangeDebugInspectorEnabled={onChangeDebugInspectorEnabled}
                   /* realtimeApiToken={realtimeApiToken} */
                   replayPlayer={replayPlayer}
                   /* onChangeRealtimeApiToken={onChangeRealtimeApiToken} */
