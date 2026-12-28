@@ -82,3 +82,10 @@ export function summarizeDebugEvent(event, estimate) {
     } : null,
   };
 }
+
+// 選択中イベントを決める。明示選択が生きていればそれ、無ければ点数が最多のもの。
+export function pickSelectedDebugEvent(events, selectedId) {
+  if (!Array.isArray(events) || events.length === 0) return null;
+  return events.find(e => e.id === selectedId)
+    ?? [...events].sort((a, b) => (b.pointCount ?? 0) - (a.pointCount ?? 0))[0];
+}

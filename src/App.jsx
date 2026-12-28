@@ -66,7 +66,7 @@ import { AmedasLegend } from "./app/amedasUi";
 import { fetchWarningLevelMap_combined, loadWarningAreaNameIndex } from "./app/warnings";
 import { BottomDock } from "./app/BottomDock";
 // デバッグ表示はONにしたときだけ読み込む（通常時の初期JSを増やさない）。
-const DebugInspector = lazy(() => import("./app/debugInspector"));
+const DebugLinesOverlay = lazy(() => import("./app/debugInspector").then(m => ({ default: m.DebugLinesOverlay })));
 
 // ブラウザのアイドル時間に処理を実行する(対応しない環境では少し遅らせて実行)。
 // 起動直後のクリティカルパス(地図の初期化など)と競合させたくない先読みに使う。
@@ -542,6 +542,8 @@ export default function App() {
     setDebugInspectorEnabledState(next);
     saveDebugInspectorEnabled(next);
   }
+  // デバッグ表示で選択中のイベント（フローティングのパネルと地図の線で共有）。
+  const [debugSelectedId, setDebugSelectedId] = useState(null);
 
   function handleChangeExperimentalFeaturesEnabled(next) {
     setExperimentalFeaturesEnabledState(next);
@@ -3814,13 +3816,11 @@ export default function App() {
 
         {experimentalFeaturesEnabled && debugInspectorEnabled && (effectiveNav === "realtime" || replayPlayer.loaded) && (
           <Suspense fallback={null}>
-            <DebugInspector
+            <DebugLinesOverlay
               events={shakeEvents}
               estimates={epicenterEstimates}
               map={map}
-              modeLabel={replayPlayer.loaded ? "リプレイ" : "リアルタイム"}
-              eewActive={realEewActive}
-              isWide={isWide}
+              selectedId={debugSelectedId}
             />
           </Suspense>
         )}
@@ -4346,6 +4346,8 @@ export default function App() {
                   onChangeExperimentalFeaturesEnabled={handleChangeExperimentalFeaturesEnabled}
                   debugInspectorEnabled={debugInspectorEnabled}
                   onChangeDebugInspectorEnabled={handleChangeDebugInspectorEnabled}
+                  debugSelectedId={debugSelectedId}
+                  onDebugSelect={setDebugSelectedId}
                   /* realtimeApiToken={realtimeApiToken} */
                   replayPlayer={replayPlayer}
                   /* onChangeRealtimeApiToken={updateRealtimeApiToken} */
@@ -4544,6 +4546,8 @@ export default function App() {
               onChangeExperimentalFeaturesEnabled={handleChangeExperimentalFeaturesEnabled}
               debugInspectorEnabled={debugInspectorEnabled}
               onChangeDebugInspectorEnabled={handleChangeDebugInspectorEnabled}
+              debugSelectedId={debugSelectedId}
+              onDebugSelect={setDebugSelectedId}
               /* realtimeApiToken={realtimeApiToken} */
               replayPlayer={replayPlayer}
               /* onChangeRealtimeApiToken={updateRealtimeApiToken} */

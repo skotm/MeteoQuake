@@ -1,5 +1,5 @@
 import { useLogicalViewport } from "./viewportScale";
-import { useCallback, useContext, useRef, useState, useEffect, useLayoutEffect, useMemo, Fragment } from "react";
+import { useCallback, useContext, useRef, useState, useEffect, useLayoutEffect, useMemo, Fragment, lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
 import { EMPTY_EQDB_LIST, buildEqdbQuakeCard, fetchEqdbEventCached, fetchEqdbSearch, shouldShowNearbyQuakeButton } from "./eqdb";
 import { ThemeContext, touchGlassBackdropFilter } from "./theme";
@@ -38,6 +38,8 @@ import { getTileStatus, prefetchAllowed, subscribeTileStatus } from "./weather/t
 import { AMEDAS_ELEMENTS, buildAmedasFrames, buildAmedasGeoJson, floorToHourMs, loadAmedasFrame, loadAmedasLatestMs, loadAmedasTable, loadStoredAmedasChartRange, loadStoredAmedasSliderRange, saveAmedasChartRange, saveAmedasSliderRange } from "./weather/amedas";
 import { AmedasDetailPanel, AmedasTimeSlider } from "./amedasUi";
 import { NowcastTimeSlider, PrecipTimeSlider } from "./weatherLegends";
+// デバッグ表示パネルはONにしたときだけ読み込む。
+const DebugPanel = lazy(() => import("./debugInspector"));
 
 
 /* ─────────────────────────────────────────────────────
@@ -92,6 +94,7 @@ export function BottomDock({
   stationListDisplayMode, onChangeStationListDisplayMode,
   experimentalFeaturesEnabled, onChangeExperimentalFeaturesEnabled,
   debugInspectorEnabled = false, onChangeDebugInspectorEnabled = () => {},
+  debugSelectedId = null, onDebugSelect = () => {},
   // realtimeApiToken, onChangeRealtimeApiToken, // 【廃止】APIトークン入力機能廃止に伴いコメントアウト
   replayPlayer,
   realtimeRisingEnabled, onChangeRealtimeRisingEnabled,
@@ -3453,6 +3456,19 @@ export function BottomDock({
                 {/* 揺れ検知エンジンが検出したイベント(確定分のみ)。緊急地震速報の
                     下・平常時の内容の上に並べる。未確定のものは地図上のみで示し、
                     このリストにはノイズを避けるため出さない。 */}
+                {experimentalFeaturesEnabled && debugInspectorEnabled && selectedQuakeId == null && (
+                  <Suspense fallback={null}>
+                    <DebugPanel
+                      events={shakeEvents}
+                      estimates={epicenterEstimates}
+                      modeLabel={replayPlayer?.loaded ? "リプレイ" : "リアルタイム"}
+                      eewActive={hasActiveEew}
+                      selectedId={debugSelectedId}
+                      onSelect={onDebugSelect}
+                      tokens={tokens}
+                    />
+                  </Suspense>
+                )}
                 {selectedQuakeId == null && shakeEventCardsEnabled && shakeEvents.filter(e => e.confirmed).map(e => (
                   <ShakeEventCard key={e.id} event={e}/>
                 ))}
