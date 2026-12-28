@@ -23,7 +23,7 @@ import { parseWolfxTsunami, mergeWolfxObservations, matchTideStationByName } fro
 import { useWolfxDetail } from "./app/useWolfxDetail";
 import { attachLongPeriod, buildTestLongPeriodInfo, eventIdMinuteKey } from "./longPeriod";
 const EMPTY_LONG_PERIOD = new Map();
-import { clampQuakeFetchLimit, loadStoredMapColorOverrides, saveMapColorOverrides, loadStoredAreaFillEnabled, loadStoredCityFillZoom, saveCityFillZoom, loadStoredBoundaryLineColorId, loadStoredEpicenterCirclesEnabled, loadStoredEpicenterEstimationEnabled, loadStoredShowLowConfidenceEstimates, loadStoredEstIntensityEnabled, loadStoredExperimentalFeaturesEnabled, loadStoredDebugInspectorEnabled, loadStoredFaultsEnabled, loadStoredPlateBoundariesEnabled, loadStoredQuakeFetchLimit, loadStoredRealtimeIntensityThreshold, loadStoredRealtimeRisingEnabled, loadStoredReplayJmaColorEnabled, loadStoredTabPlacement, saveTabPlacement, resolveTabPlacement, TAB_PLACEMENT_VARIANTS_ENABLED, loadStoredDisplayInsets, saveDisplayInsets, loadStoredShakeEventCardsEnabled, saveShakeEventCardsEnabled, loadStoredLongPeriodEnabled, saveLongPeriodEnabled, loadStoredQuakeSource, saveQuakeSource, loadStoredReplayPastQuakesEnabled, saveReplayPastQuakesEnabled, loadStoredShakeDetectionEnabled, loadStoredGridDetectionEnabled, loadStoredGridCellsVisible, loadStoredDetectedOutlineEnabled, saveGridDetectionEnabled, saveGridCellsVisible, saveDetectedOutlineEnabled, loadStoredWeakArrayDetectionEnabled, loadStoredStationListDisplayMode, saveAreaFillEnabled, saveBoundaryLineColorId, saveEpicenterCirclesEnabled, saveEpicenterEstimationEnabled, saveShowLowConfidenceEstimates, saveEstIntensityEnabled, saveExperimentalFeaturesEnabled, saveDebugInspectorEnabled, saveFaultsEnabled, savePlateBoundariesEnabled, saveQuakeFetchLimit, saveRealtimeIntensityThreshold, saveRealtimeRisingEnabled, saveReplayJmaColorEnabled, saveShakeDetectionEnabled, saveWeakArrayDetectionEnabled, saveStationListDisplayMode, loadStoredCameraSettings, saveCameraSettings } from "./app/settingsStorage";
+import { clampQuakeFetchLimit, loadStoredMapColorOverrides, saveMapColorOverrides, loadStoredAreaFillEnabled, loadStoredCityFillZoom, saveCityFillZoom, loadStoredBoundaryLineColorId, loadStoredEpicenterCirclesEnabled, loadStoredEpicenterEstimationEnabled, loadStoredShowLowConfidenceEstimates, loadStoredEstIntensityEnabled, loadStoredExperimentalFeaturesEnabled, loadStoredDebugInspectorEnabled, loadStoredDebugDisplayMode, loadStoredFaultsEnabled, loadStoredPlateBoundariesEnabled, loadStoredQuakeFetchLimit, loadStoredRealtimeIntensityThreshold, loadStoredRealtimeRisingEnabled, loadStoredReplayJmaColorEnabled, loadStoredTabPlacement, saveTabPlacement, resolveTabPlacement, TAB_PLACEMENT_VARIANTS_ENABLED, loadStoredDisplayInsets, saveDisplayInsets, loadStoredShakeEventCardsEnabled, saveShakeEventCardsEnabled, loadStoredLongPeriodEnabled, saveLongPeriodEnabled, loadStoredQuakeSource, saveQuakeSource, loadStoredReplayPastQuakesEnabled, saveReplayPastQuakesEnabled, loadStoredShakeDetectionEnabled, loadStoredGridDetectionEnabled, loadStoredGridCellsVisible, loadStoredDetectedOutlineEnabled, saveGridDetectionEnabled, saveGridCellsVisible, saveDetectedOutlineEnabled, loadStoredWeakArrayDetectionEnabled, loadStoredStationListDisplayMode, saveAreaFillEnabled, saveBoundaryLineColorId, saveEpicenterCirclesEnabled, saveEpicenterEstimationEnabled, saveShowLowConfidenceEstimates, saveEstIntensityEnabled, saveExperimentalFeaturesEnabled, saveDebugInspectorEnabled, saveDebugDisplayMode, saveFaultsEnabled, savePlateBoundariesEnabled, saveQuakeFetchLimit, saveRealtimeIntensityThreshold, saveRealtimeRisingEnabled, saveReplayJmaColorEnabled, saveShakeDetectionEnabled, saveWeakArrayDetectionEnabled, saveStationListDisplayMode, loadStoredCameraSettings, saveCameraSettings } from "./app/settingsStorage";
 import { computeEewVisibility, shouldRevealIncomingEew } from "./app/eewVisibility";
 import { EEW_CANCEL_LINGER_MS, EEW_MAX_CONCURRENT, EEW_STALE_MS, connectQuakeWebSocket, connectWolfxEewWebSocket, fetchLatestFreshEew, fetchLatestFreshEewFromWolfx } from "./app/liveFeeds";
 import { loadEpicenterNamesData, loadGeoData, loadTsunamiAreasData } from "./app/mapDataLoaders";
@@ -541,6 +541,11 @@ export default function App() {
   function handleChangeDebugInspectorEnabled(next) {
     setDebugInspectorEnabledState(next);
     saveDebugInspectorEnabled(next);
+  }
+  const [debugDisplayMode, setDebugDisplayModeState] = useState(loadStoredDebugDisplayMode);
+  function handleChangeDebugDisplayMode(next) {
+    setDebugDisplayModeState(next);
+    saveDebugDisplayMode(next);
   }
   // デバッグ表示で選択中のイベント（フローティングのパネルと地図の線で共有）。
   const [debugSelectedId, setDebugSelectedId] = useState(null);
@@ -4346,6 +4351,8 @@ export default function App() {
                   onChangeExperimentalFeaturesEnabled={handleChangeExperimentalFeaturesEnabled}
                   debugInspectorEnabled={debugInspectorEnabled}
                   onChangeDebugInspectorEnabled={handleChangeDebugInspectorEnabled}
+                  debugDisplayMode={debugDisplayMode}
+                  onChangeDebugDisplayMode={handleChangeDebugDisplayMode}
                   debugSelectedId={debugSelectedId}
                   onDebugSelect={setDebugSelectedId}
                   /* realtimeApiToken={realtimeApiToken} */
@@ -4546,6 +4553,8 @@ export default function App() {
               onChangeExperimentalFeaturesEnabled={handleChangeExperimentalFeaturesEnabled}
               debugInspectorEnabled={debugInspectorEnabled}
               onChangeDebugInspectorEnabled={handleChangeDebugInspectorEnabled}
+                  debugDisplayMode={debugDisplayMode}
+                  onChangeDebugDisplayMode={handleChangeDebugDisplayMode}
               debugSelectedId={debugSelectedId}
               onDebugSelect={setDebugSelectedId}
               /* realtimeApiToken={realtimeApiToken} */

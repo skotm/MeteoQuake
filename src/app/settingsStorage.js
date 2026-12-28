@@ -286,6 +286,26 @@ export function loadStoredDebugInspectorEnabled() {
   return false;
 }
 
+const DEBUG_DISPLAY_MODE_STORAGE_KEY = "debugDisplayMode";
+
+export function loadStoredDebugDisplayMode() {
+  try {
+    const v = localStorage.getItem(DEBUG_DISPLAY_MODE_STORAGE_KEY);
+    if (v === "card" || v === "edge" || v === "both") return v;
+  } catch (err) {
+    console.warn("デバッグ表示場所の設定を読み込めませんでした:", err);
+  }
+  return "edge";
+}
+
+export function saveDebugDisplayMode(mode) {
+  try {
+    localStorage.setItem(DEBUG_DISPLAY_MODE_STORAGE_KEY, mode);
+  } catch (err) {
+    console.warn("デバッグ表示場所の設定を保存できませんでした:", err);
+  }
+}
+
 export function saveDebugInspectorEnabled(enabled) {
   try {
     localStorage.setItem(DEBUG_INSPECTOR_STORAGE_KEY, String(enabled));
