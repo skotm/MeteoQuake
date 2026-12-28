@@ -8,7 +8,7 @@ import { LongPeriodBadge } from "./quakeDetailUi";
 import { useAttachLongPeriod } from "./useJmaLongPeriod";
 import { EMPTY_EQDB_LIST, EQDB_EPICENTER_NAME_OPTIONS_DEFAULT, EQDB_MAX_INT_OPTIONS, EQDB_MAX_INT_SCALE, EQDB_MIN_MAG_OPTIONS, EQDB_SORT_OPTIONS, buildEqdbQuakeCard, eqdbIntensityStringToScale, eqdbIntensityThresholdScale, eqdbListItemToPreview, fetchEqdbEventCached, fetchEqdbSearch, useEqdbEpicenterPoints } from "./eqdb";
 import { loadEpicenterNamesData, loadGeoData } from "./mapDataLoaders";
-import { GEPPO_ATTRIBUTION_TEXT, buildGeppoQuakeCard, fetchGeppoIntensityCached, fetchGeppoSearch, geppoEventToListItem, geppoListItemToEpicenterPoint, geppoListItemToPreview } from "./geppoNavi";
+import { GEPPO_ATTRIBUTION_TEXT, buildGeppoQuakeCard, fetchGeppoIntensityCached, fetchGeppoSearch, findMatchingGeppoEvent, geppoEventToListItem, geppoListItemToEpicenterPoint, geppoListItemToPreview, mergeGeppoMetricsIntoCard } from "./geppoNavi";
 import { findAreaCodeByStationName, findEpicenterNameByPoint, resolvePrefCityForEqdbPoint } from "./geo";
 import { HistoryClockIcon, ListViewIcon, RealtimeWaveIcon, SearchGlassIcon, TideGaugeIcon } from "./mapOverlayUi";
 
@@ -435,7 +435,8 @@ const nearbyQuakeSearchCache = new Map();
 export function NearbyQuakesPanel({ place, stations, colorScheme, onFoundQuake, onSelectQuake, onPointsChange, onLoadingChange, epicenterCirclesEnabled }) {
   const { tokens } = useContext(ThemeContext);
 
-  const cached = nearbyQuakeSearchCache.get(place);
+  const cacheKey = place;
+  const cached = nearbyQuakeSearchCache.get(cacheKey);
   const [status, setStatus] = useState(cached ? "done" : "loading"); // loading | error | done
   const [results, setResults] = useState(cached || []);
   const savedSort = persistedNearbySort.get(place);
@@ -463,7 +464,11 @@ export function NearbyQuakesPanel({ place, stations, colorScheme, onFoundQuake, 
   }, [epicenterLoading]);
 
   useEffect(() => {
-    if (nearbyQuakeSearchCache.has(place)) return; // キャッシュ済みなら検索し直さない
+    if (nearbyQuakeSearchCache.has(cacheKey)) {
+      setResults(nearbyQuakeSearchCache.get(cacheKey));
+      setStatus("done");
+      return;
+    }
     let cancelled = false;
     (async () => {
       setStatus("loading");
@@ -490,7 +495,7 @@ export function NearbyQuakesPanel({ place, stations, colorScheme, onFoundQuake, 
         console.log("[nearby-quake-diag] 震源地名完全一致で絞り込み後", {
           place, 絞り込み前: list.length, 絞り込み後: filtered.length,
         });
-        nearbyQuakeSearchCache.set(place, filtered);
+        nearbyQuakeSearchCache.set(cacheKey, filtered);
         setResults(filtered);
         setStatus("done");
       } catch (e) {
@@ -499,7 +504,7 @@ export function NearbyQuakesPanel({ place, stations, colorScheme, onFoundQuake, 
       }
     })();
     return () => { cancelled = true; };
-  }, [place, eqdbDateRange]);
+  }, [place, eqdbDateRange, cacheKey]);
 
   const allPreviews = useEqdbPreviewsWithLongPeriod(results);
   const order = useMemo(() => sortedEqdbIndices(results, allPreviews, sortKey, sortDesc), [results, allPreviews, sortKey, sortDesc]);
@@ -518,7 +523,26 @@ export function NearbyQuakesPanel({ place, stations, colorScheme, onFoundQuake, 
     try {
       const [detail, geo] = await Promise.all([fetchEqdbEventCached(eq.id), loadGeoData()]);
       if (!detail) return;
-      const card = buildEqdbQuakeCard(detail, eq, stations, geo?.areas);
+      let card = buildEqdbQuakeCard(detail, eq, stations, geo?.areas);
+      // 同じ地震を地震月報ナビでも探し、取得できたら観測点別の計測震度・
+      // 最大加速度をマージする。失敗してもeqdbカードのまま表示する。
+      try {
+        const timeMs = Date.parse(`${card.time.replace(/\//g, "-").replace(" ", "T")}+09:00`);
+        if (Number.isFinite(timeMs) && Number.isFinite(card.latitude) && Number.isFinite(card.longitude)) {
+          const day = card.time.slice(0, 10).replace(/\//g, "-");
+          const { events } = await fetchGeppoSearch({
+            startDate: day, endDate: day, maxInt: "1",
+            lat: card.latitude, lon: card.longitude, maxRadiusKm: 50,
+          });
+          const match = findMatchingGeppoEvent(events, { timeMs, latitude: card.latitude, longitude: card.longitude, magnitude: card.magnitude });
+          if (match) {
+            const intensity = await fetchGeppoIntensityCached(match.id);
+            if (intensity) card = mergeGeppoMetricsIntoCard(card, intensity).card;
+          }
+        }
+      } catch (e) {
+        console.warn("[nearby-quake-diag] 月報ナビのマージに失敗", e);
+      }
       onFoundQuake(card);
       onSelectQuake(card.id);
     } finally {

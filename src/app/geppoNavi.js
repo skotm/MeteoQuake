@@ -154,7 +154,7 @@ export function geppoListItemToEpicenterPoint(item) {
 }
 
 // 検索URLを組み立てる(単体テスト用に分離)。
-export function buildGeppoSearchUrl({ startDate, endDate, minMag, maxInt, sort, limit = GEPPO_SEARCH_LIMIT }) {
+export function buildGeppoSearchUrl({ startDate, endDate, minMag, maxInt, sort, limit = GEPPO_SEARCH_LIMIT, lat, lon, maxRadiusKm, bbox }) {
   const params = new URLSearchParams({
     start: startDate,
     end: endDate,
@@ -167,6 +167,16 @@ export function buildGeppoSearchUrl({ startDate, endDate, minMag, maxInt, sort, 
   if (minIntensity) params.set("minintensity", minIntensity);
   const orderby = GEPPO_ORDERBY_BY_SORT[sort];
   if (orderby) params.set("orderby", orderby);
+  if (bbox && [bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon].every(Number.isFinite)) {
+    params.set("minlat", String(bbox.minLat));
+    params.set("maxlat", String(bbox.maxLat));
+    params.set("minlon", String(bbox.minLon));
+    params.set("maxlon", String(bbox.maxLon));
+  } else if (Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(maxRadiusKm)) {
+    params.set("lat", String(lat));
+    params.set("lon", String(lon));
+    params.set("maxradiuskm", String(maxRadiusKm));
+  }
   return `${GEPPO_API_BASE}/events?${params.toString()}`;
 }
 
@@ -265,5 +275,77 @@ export function buildGeppoQuakeCard(intensity, listItem, { stations, areasGeoJSO
     resolvedPoints,
     domesticTsunami: "None",
     freeFormComment: GEPPO_CARD_COMMENT,
+  };
+}
+
+// eqdbカードに対応する月報ナビの地震を探すための照合。
+// 余震が続く場面で別の地震を拾わないよう、発生時刻±60秒・震央距離30km以内・
+// マグニチュード差0.6以内(両方ある場合)を全て満たすものだけを候補にし、
+// 候補が複数あって甲乙付けがたい場合はマージしない(nullを返す)。
+export function findMatchingGeppoEvent(events, { timeMs, latitude, longitude, magnitude = null }) {
+  const candidates = [];
+  for (const ev of events || []) {
+    const evMs = Date.parse(ev?.time || "");
+    const evLat = finiteOrNull(ev?.latitude);
+    const evLon = finiteOrNull(ev?.longitude);
+    if (!Number.isFinite(evMs) || evLat == null || evLon == null) continue;
+    const dtSec = Math.abs(evMs - timeMs) / 1000;
+    if (dtSec > 60) continue;
+    const dLat = (evLat - latitude) * 111;
+    const dLon = (evLon - longitude) * 111 * Math.cos((latitude * Math.PI) / 180);
+    const distKm = Math.hypot(dLat, dLon);
+    if (distKm > 30) continue;
+    const evMag = finiteOrNull(ev?.mag1);
+    if (magnitude != null && evMag != null && Math.abs(evMag - magnitude) > 0.6) continue;
+    candidates.push({ ev, score: dtSec + distKm });
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.score - b.score);
+  // 2番目が僅差なら、どちらが同じ地震か断定できないので拾わない。
+  if (candidates.length > 1 && candidates[1].score - candidates[0].score < 10) return null;
+  return candidates[0].ev;
+}
+
+// 月報ナビの観測点別計測震度・最大加速度を、eqdbカードの観測点へマージする。
+// 観測点の照合は座標の近さ(約2km以内)を優先し、無ければ観測点名の一致で拾う。
+// マージできた点数を返す。カード自体は書き換えず、新しいカードを返す。
+export function mergeGeppoMetricsIntoCard(card, intensity) {
+  const observations = Array.isArray(intensity?.observations) ? intensity.observations : [];
+  if (!card || !Array.isArray(card.resolvedPoints) || observations.length === 0) {
+    return { card, mergedCount: 0 };
+  }
+  const byName = new Map();
+  for (const obs of observations) {
+    if (obs?.station_name) byName.set(String(obs.station_name).replace(/＊/g, ""), obs);
+  }
+  let mergedCount = 0;
+  const resolvedPoints = card.resolvedPoints.map(pt => {
+    let obs = null;
+    if (Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude)) {
+      let bestDist = 0.02; // 度(約2km)
+      for (const o of observations) {
+        const oLat = finiteOrNull(o.latitude);
+        const oLon = finiteOrNull(o.longitude);
+        if (oLat == null || oLon == null) continue;
+        const d = Math.hypot(oLat - pt.latitude, oLon - pt.longitude);
+        if (d < bestDist) { bestDist = d; obs = o; }
+      }
+    }
+    if (!obs && pt.addr) obs = byName.get(String(pt.addr).replace(/＊/g, "")) || null;
+    if (!obs) return pt;
+    const instrumentalIntensity = finiteOrNull(obs.instrumental_intensity);
+    const pgaGal = finiteOrNull(obs.pga_gal);
+    if (instrumentalIntensity == null && pgaGal == null) return pt;
+    mergedCount += 1;
+    return { ...pt, instrumentalIntensity, pgaGal };
+  });
+  if (mergedCount === 0) return { card, mergedCount: 0 };
+  return {
+    card: {
+      ...card,
+      resolvedPoints,
+      freeFormComment: [card.freeFormComment, GEPPO_CARD_COMMENT].filter(Boolean).join("\n"),
+    },
+    mergedCount,
   };
 }
