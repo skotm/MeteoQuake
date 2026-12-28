@@ -10,6 +10,8 @@ import {
   summarizeDebugEvent,
 } from "./debugInspectorModel";
 import { explainMergeDecision, pAndSTravelSec } from "../engines/shakeDetection";
+import { findEpicenterNameByPoint } from "./geo";
+import { loadEpicenterNamesData } from "./mapDataLoaders";
 
 const pTravelSec = (epiKm, depthKm) => pAndSTravelSec(epiKm, depthKm)[0];
 
@@ -120,14 +122,22 @@ export function DebugLinesOverlay({ events, estimates, map, selectedId }) {
     const source = map.getSource("debug-lines");
     if (!source || typeof source.setData !== "function") return;
     const features = [];
-    if (selected && est && est.lat != null) {
-      for (const d of selectDebugLineDetections(selected.detections)) {
+    const withEst = snapshot.events.filter(ev => {
+      const e = snapshot.estimates.get(ev.id);
+      return e && e.lat != null;
+    });
+    const perEventCap = Math.max(10, Math.floor(120 / Math.max(1, withEst.length)));
+    for (const ev of withEst) {
+      const e = snapshot.estimates.get(ev.id);
+      for (const d of selectDebugLineDetections(ev.detections, perEventCap)) {
         features.push({
           type: "Feature",
-          geometry: { type: "LineString", coordinates: [[est.lon, est.lat], [d.lon, d.lat]] },
+          geometry: { type: "LineString", coordinates: [[e.lon, e.lat], [d.lon, d.lat]] },
           properties: { kind: "line" },
         });
       }
+    }
+    if (selected && est && est.lat != null) {
       candidates.forEach((c, i) => {
         features.push({
           type: "Feature",
@@ -157,6 +167,19 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
   const est = summary?.estimate ?? null;
   const lastLog = log.length > 0 ? log[log.length - 1] : null;
   const otherCount = Math.max(0, snapshot.events.length - 1);
+  const [epicenterNames, setEpicenterNames] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    loadEpicenterNamesData().then(d => { if (alive) setEpicenterNames(d); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  const placeName = epicenterNames && est?.lat != null
+    ? findEpicenterNameByPoint(epicenterNames, est.lat, est.lon) : null;
+  const lastDetectedAt = selected?.detections?.length
+    ? Math.max(...selected.detections.map(d => d.detectedAt ?? 0)) : null;
+  const elapsedSec = est?.originTime != null
+    ? Math.max(0, ((replayPlayer?.loaded ? (lastDetectedAt ?? est.originTime) : Date.now()) - est.originTime) / 1000)
+    : null;
 
   // フェーズ2: 統合判定の理由（選択中 vs 他イベント、最大5件）。
   // 展開中だけ、既定パラメータで再判定して表示する。
@@ -227,7 +250,9 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
           <>
             <div style={{ marginTop: 6, fontSize: 13, color: dim }}>
               <b style={{ color: text }}>イベント{summary.id}</b>
+              {placeName ? `　${placeName}` : ""}
               {"　"}{summary.confirmed ? "検知中" : "未確定"} {summary.pointCount}点
+              {elapsedSec != null ? `　発生+${elapsedSec.toFixed(0)}秒` : ""}
               {otherCount > 0 ? `　他${otherCount}イベント` : ""}
             </div>
             <div style={{ display: "flex", alignItems: "baseline", gap: 14, marginTop: 2, flexWrap: "wrap" }}>
@@ -298,6 +323,8 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
                   ["安定時間", est?.stableForMs != null ? `${(est.stableForMs / 1000).toFixed(1)}秒` : "—"],
                   ["採用パス", est ? (est.globalPass ? "全体" : est.widePass ? "広域" : "通常") : "—"],
                   ["発生時刻", est?.originTime != null ? clockLabel(est.originTime) : "—"],
+                  ["深さ上限", est?.depthLimitKm != null ? `${est.depthLimitKm}km${est.depthKm >= est.depthLimitKm - 1 ? "（張り付き）" : ""}` : "なし"],
+                  ["M張り付き", est?.magnitudeBound === "high" ? "上限（以上）" : est?.magnitudeBound === "low" ? "下限（以下）" : "なし"],
                 ]} />
               </Section>
             </>
