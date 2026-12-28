@@ -40,6 +40,7 @@ import { AmedasDetailPanel, AmedasTimeSlider } from "./amedasUi";
 import { NowcastTimeSlider, PrecipTimeSlider } from "./weatherLegends";
 // デバッグ表示パネルはONにしたときだけ読み込む。
 const DebugPanel = lazy(() => import("./debugInspector"));
+const DebugEdgeList = lazy(() => import("./debugInspector").then(m => ({ default: m.DebugEdgeList })));
 
 
 /* ─────────────────────────────────────────────────────
@@ -2291,6 +2292,18 @@ export function BottomDock({
 
   return (
     <>
+      {/* フローティングが閉じている間は、デバッグの項目と数値だけを地図左端に出す */}
+      {!isWide && snapIndex === 0 && experimentalFeaturesEnabled && debugInspectorEnabled && selectedQuakeId == null && (
+        <Suspense fallback={null}>
+          <DebugEdgeList
+            events={shakeEvents}
+            estimates={epicenterEstimates}
+            selectedId={debugSelectedId}
+            tokens={tokens}
+            replayPlayer={replayPlayer}
+          />
+        </Suspense>
+      )}
       {/* 広い画面では、SideNavRail(タブ部分)はApp側で共有のGlassの中に
           BottomDockと並べて描画するため、ここでは出さない。 */}
 

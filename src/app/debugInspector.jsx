@@ -152,6 +152,73 @@ export function DebugLinesOverlay({ events, estimates, map, selectedId }) {
   return null;
 }
 
+
+// フローティングが閉じている時、地図左端に項目と数値だけを一行ずつ出す。
+export function DebugEdgeList({ events, estimates, selectedId, tokens, replayPlayer = null }) {
+  const { snapshot } = useDebugSnapshot(events, estimates, false);
+  const selected = pickSelectedDebugEvent(snapshot.events, selectedId);
+  const summary = selected ? summarizeDebugEvent(selected, snapshot.estimates.get(selected.id)) : null;
+  const est = summary?.estimate ?? null;
+  const ink = tokens?.ink ?? "255,255,255";
+  const text = tokens?.text ?? "#ffffff";
+  const dim = tokens?.textSecondary ?? `rgba(${ink},0.62)`;
+  const [epicenterNames, setEpicenterNames] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    loadEpicenterNamesData().then(d => { if (alive) setEpicenterNames(d); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  if (!summary) return null;
+  const placeName = epicenterNames && est?.lat != null
+    ? findEpicenterNameByPoint(epicenterNames, est.lat, est.lon) : null;
+  const lastDetectedAt = selected?.detections?.length
+    ? Math.max(...selected.detections.map(d => d.detectedAt ?? 0)) : null;
+  const elapsedSec = est?.originTime != null
+    ? Math.max(0, ((replayPlayer?.loaded ? (lastDetectedAt ?? est.originTime) : Date.now()) - est.originTime) / 1000)
+    : null;
+  const confColor = est?.confidence == null ? text
+    : est.confidence >= 0.7 ? (ink === "255,255,255" ? "#30D158" : "#248A3D")
+    : est.confidence >= 0.4 ? (ink === "255,255,255" ? "#FF9F0A" : "#B25E00")
+    : (ink === "255,255,255" ? "#FF453A" : "#D70015");
+  const rows = [
+    [placeName ?? `イベント${summary.id}`, ""],
+    ["M", est?.magnitude != null ? est.magnitude.toFixed(1) : "—"],
+    ["深さ", fmt(est?.depthKm, 0, "km")],
+    ["信頼度", fmt(est?.confidence, 2)],
+    ["点数", `${summary.pointCount}点`],
+    ["発生", elapsedSec != null ? `+${elapsedSec.toFixed(0)}秒` : "—"],
+    ["RMS", est?.timeRmsMs != null ? `${(est.timeRmsMs / 1000).toFixed(2)}秒` : "—"],
+    ["一意性", est ? (est.uniquenessConfirmed ? "確定" : "未確定") : "—"],
+    ["収束", est ? (est.confirmed ? "済" : "前") : "—"],
+    ["位置", est?.lat != null ? `${est.lat.toFixed(2)}, ${est.lon.toFixed(2)}` : "—"],
+    ["使用", est?.estimationPointCount != null ? `${est.estimationPointCount} / ${summary.pointCount}点` : "—"],
+    ["誤差", est?.errorLevel == null ? "—" : Math.abs(est.errorLevel) >= 10000 ? est.errorLevel.toExponential(1) : est.errorLevel.toFixed(2)],
+    ["方位角", fmt(est?.azimuthalGapDeg, 0, "°")],
+    ["安定", est?.stableForMs != null ? `${(est.stableForMs / 1000).toFixed(1)}秒` : "—"],
+    ["パス", est ? (est.globalPass ? "全体" : est.widePass ? "広域" : "通常") : "—"],
+    ["深さ上限", est?.depthLimitKm != null ? `${est.depthLimitKm}km` : "なし"],
+    ["M端", est?.magnitudeBound === "high" ? "上限" : est?.magnitudeBound === "low" ? "下限" : "なし"],
+    ["最大震度", fmt(summary.peakIntensity, 1)],
+    ["他", `${Math.max(0, snapshot.events.length - 1)}件`],
+  ];
+  return (
+    <div style={{
+      position: "fixed", left: 14, top: "calc(env(safe-area-inset-top, 0px) + 76px)",
+      zIndex: 40, pointerEvents: "none", textAlign: "left",
+      fontVariantNumeric: "tabular-nums",
+      textShadow: ink === "255,255,255" ? "0 1px 3px rgba(0,0,0,0.55)" : "0 1px 3px rgba(255,255,255,0.75)",
+    }}>
+      {rows.map(([label, value], i) => (
+        <div key={label} style={{ fontSize: i === 0 ? 15 : 13, lineHeight: 1.55, color: dim }}>
+          {i === 0
+            ? <b style={{ color: text, fontWeight: 800 }}>{label}</b>
+            : <>{label} <b style={{ color: label === "信頼度" ? confColor : text, fontSize: 15, fontWeight: 700 }}>{value}</b></>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function DebugPanel({ events, estimates, modeLabel, eewActive, selectedId, onSelect, tokens, replayPlayer = null, quakes = [] }) {
   const [expanded, setExpanded] = useState(false);
   const { snapshot, log } = useDebugSnapshot(events, estimates, true);
