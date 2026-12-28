@@ -430,6 +430,31 @@ export function MapCanvas({
           rc.stroke();
           map.addImage("hypocenter-plum-circle", rc.getImageData(0, 0, crossSize, crossSize));
 
+          // 震源推定マーカー（円＋十字）。デバッグ表示の十字印と同じ形に揃える。
+          // 明るい地図でも暗い地図でも見えるよう、暗い下地＋白（グリッド方式は青）の二重描き。
+          const makeEstimateCross = (color) => {
+            const size = 48;
+            const canvas = document.createElement("canvas");
+            canvas.width = size; canvas.height = size;
+            const ctx = canvas.getContext("2d");
+            const c = size / 2;
+            const draw = (stroke, ringWidth, crossWidth) => {
+              ctx.strokeStyle = stroke;
+              ctx.lineWidth = ringWidth;
+              ctx.beginPath(); ctx.arc(c, c, 18, 0, Math.PI * 2); ctx.stroke();
+              ctx.lineWidth = crossWidth;
+              ctx.beginPath();
+              ctx.moveTo(c - 12, c); ctx.lineTo(c + 12, c);
+              ctx.moveTo(c, c - 12); ctx.lineTo(c, c + 12);
+              ctx.stroke();
+            };
+            draw("rgba(0,0,0,0.45)", 6, 5);
+            draw(color, 3.6, 3.6);
+            return ctx.getImageData(0, 0, size, size);
+          };
+          map.addImage("epicenter-estimate-cross", makeEstimateCross("#ffffff"), { pixelRatio: 2 });
+          map.addImage("grid-epicenter-estimate-cross", makeEstimateCross("#0A84FF"), { pixelRatio: 2 });
+
           // 観測点(震度)マーカー用のアイコン(丸+白フチ+数字)を、
           // 現在の配色スキームに合わせて生成・登録しておく。
           registerStationIcons(map, colorScheme);
@@ -1036,7 +1061,7 @@ export function MapCanvas({
 
           // 地震検知テスト(shakeTestSimulation.ts)の「正解」の震源。
           // 菱形(縁が黒い白い四角)で表示し、下で追加する震源推定の
-          // マーカー(白丸黒縁)より先に追加する=描画順で下に敷く
+          // マーカー(円＋十字)より先に追加する=描画順で下に敷く
           // (検知した震源側を常に上に見せるため)。
           map.addSource("shake-test-true-epicenter", {
             type: "geojson",
@@ -1093,7 +1118,7 @@ export function MapCanvas({
 
           // 震源推定(epicenterEstimation.ts、実験的機能)のマーカー。
           // あくまで検知時刻からの推定であり実際の震源とは限らないため、
-          // 断定的な×印は避け、白丸+黒縁のシンプルな印にしている。
+          // 断定的な×印は避け、円＋十字の印にしている（デバッグ表示と同形）。
           // 収束判定(confirmedプロパティ、EpicenterEstimator側で付与)が
           // まだの間(検知点数が少ない・推定位置がまだ動いている)は薄く
           // 表示し、「参考値」であることが分かるようにする。
@@ -1105,18 +1130,19 @@ export function MapCanvas({
           });
           map.addLayer({
             id: "epicenter-estimates-layer",
-            type: "circle",
+            type: "symbol",
             source: "epicenter-estimates",
-            layout: { visibility: "none" },
-            paint: {
+            layout: {
+              visibility: "none",
+              "icon-image": "epicenter-estimate-cross",
               // 信頼度に応じた4段階(levelプロパティ。0=最も薄い〜3=濃い。
               // epicenterConfidence.tsのestimateDisplayLevel参照)。
-              "circle-radius": ["match", ["get", "level"], 0, 5, 1, 6, 2, 7, 8],
-              "circle-color": "#FFFFFF",
-              "circle-stroke-color": "#111111",
-              "circle-stroke-width": ["match", ["get", "level"], 0, 1.5, 1, 1.5, 2, 2, 2.5],
-              "circle-opacity": ["match", ["get", "level"], 0, 0.25, 1, 0.4, 2, 0.65, 1],
-              "circle-stroke-opacity": ["match", ["get", "level"], 0, 0.25, 1, 0.4, 2, 0.65, 1],
+              "icon-size": ["match", ["get", "level"], 0, 0.7, 1, 0.82, 2, 0.94, 1.08],
+              "icon-allow-overlap": true,
+              "icon-ignore-placement": true,
+            },
+            paint: {
+              "icon-opacity": ["match", ["get", "level"], 0, 0.25, 1, 0.4, 2, 0.65, 1],
             },
           });
 
@@ -1151,8 +1177,8 @@ export function MapCanvas({
             },
           });
 
-          // グリッド方式の検知の震源推定マーカー・ラベル。既存の推定(白丸・黒縁)と区別できるよう、
-          // 青い縁にしている。ラベルは、既存と同じ仕組み(eventIdごとのbitmap)を使う
+          // グリッド方式の検知の震源推定マーカー・ラベル。既存の推定(白い十字)と区別できるよう、
+          // 青い十字にしている。ラベルは、既存と同じ仕組み(eventIdごとのbitmap)を使う
           // (グリッド方式のイベントidは1,000,000以上なので、既存のidと重ならない)。
           map.addSource("grid-epicenter-estimates", {
             type: "geojson",
@@ -1160,16 +1186,17 @@ export function MapCanvas({
           });
           map.addLayer({
             id: "grid-epicenter-estimates-layer",
-            type: "circle",
+            type: "symbol",
             source: "grid-epicenter-estimates",
-            layout: { visibility: "none" },
+            layout: {
+              visibility: "none",
+              "icon-image": "grid-epicenter-estimate-cross",
+              "icon-size": ["match", ["get", "level"], 0, 0.7, 1, 0.82, 2, 0.94, 1.08],
+              "icon-allow-overlap": true,
+              "icon-ignore-placement": true,
+            },
             paint: {
-              "circle-radius": ["match", ["get", "level"], 0, 5, 1, 6, 2, 7, 8],
-              "circle-color": "#FFFFFF",
-              "circle-stroke-color": "#0A84FF",
-              "circle-stroke-width": ["match", ["get", "level"], 0, 2, 1, 2, 2, 2.5, 3],
-              "circle-opacity": ["match", ["get", "level"], 0, 0.25, 1, 0.4, 2, 0.65, 1],
-              "circle-stroke-opacity": ["match", ["get", "level"], 0, 0.25, 1, 0.4, 2, 0.65, 1],
+              "icon-opacity": ["match", ["get", "level"], 0, 0.25, 1, 0.4, 2, 0.65, 1],
             },
           });
           map.addLayer({
