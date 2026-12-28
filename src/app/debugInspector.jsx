@@ -203,14 +203,14 @@ export function DebugEdgeList({ events, estimates, selectedId, tokens, replayPla
   ];
   return (
     <div style={{
-      position: "fixed", left, top: top ?? "calc(env(safe-area-inset-top, 0px) + 76px)",
+      position: "fixed", left, top: top ?? "calc(env(safe-area-inset-top, 0px) + 64px)",
       zIndex: 40, pointerEvents: "none", textAlign: "left",
       fontVariantNumeric: "tabular-nums",
       textShadow: ink === "255,255,255" ? "0 1px 3px rgba(0,0,0,0.55)" : "0 1px 3px rgba(255,255,255,0.75)",
       ...(compact ? { display: "grid", gridTemplateColumns: "auto auto", columnGap: 18, alignContent: "start" } : {}),
     }}>
       {rows.map(([label, value], i) => (
-        <div key={label} style={{ fontSize: compact ? (i === 0 ? 13 : 11) : (i === 0 ? 15 : 13), lineHeight: compact ? 1.45 : 1.55, color: dim }}>
+        <div key={label} style={{ fontSize: compact ? (i === 0 ? 13 : 11) : (i === 0 ? 15 : 13), lineHeight: compact ? 1.4 : 1.35, color: dim }}>
           {i === 0
             ? <b style={{ color: text, fontWeight: 800 }}>{label}</b>
             : <>{label} <b style={{ color: label === "信頼度" ? confColor : text, fontSize: compact ? 12.5 : 15, fontWeight: 700 }}>{value}</b></>}
