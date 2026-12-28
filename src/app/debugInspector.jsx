@@ -154,7 +154,7 @@ export function DebugLinesOverlay({ events, estimates, map, selectedId }) {
 
 
 // フローティングが閉じている時、地図左端に項目と数値だけを一行ずつ出す。
-export function DebugEdgeList({ events, estimates, selectedId, tokens, replayPlayer = null }) {
+export function DebugEdgeList({ events, estimates, selectedId, tokens, replayPlayer = null, left = 14, top = null, compact = false }) {
   const { snapshot } = useDebugSnapshot(events, estimates, false);
   const selected = pickSelectedDebugEvent(snapshot.events, selectedId);
   const summary = selected ? summarizeDebugEvent(selected, snapshot.estimates.get(selected.id)) : null;
@@ -203,16 +203,16 @@ export function DebugEdgeList({ events, estimates, selectedId, tokens, replayPla
   ];
   return (
     <div style={{
-      position: "fixed", left: 14, top: "calc(env(safe-area-inset-top, 0px) + 76px)",
+      position: "fixed", left, top: top ?? "calc(env(safe-area-inset-top, 0px) + 76px)",
       zIndex: 40, pointerEvents: "none", textAlign: "left",
       fontVariantNumeric: "tabular-nums",
       textShadow: ink === "255,255,255" ? "0 1px 3px rgba(0,0,0,0.55)" : "0 1px 3px rgba(255,255,255,0.75)",
     }}>
       {rows.map(([label, value], i) => (
-        <div key={label} style={{ fontSize: i === 0 ? 15 : 13, lineHeight: 1.55, color: dim }}>
+        <div key={label} style={{ fontSize: compact ? (i === 0 ? 13 : 11) : (i === 0 ? 15 : 13), lineHeight: compact ? 1.45 : 1.55, color: dim }}>
           {i === 0
             ? <b style={{ color: text, fontWeight: 800 }}>{label}</b>
-            : <>{label} <b style={{ color: label === "信頼度" ? confColor : text, fontSize: 15, fontWeight: 700 }}>{value}</b></>}
+            : <>{label} <b style={{ color: label === "信頼度" ? confColor : text, fontSize: compact ? 12.5 : 15, fontWeight: 700 }}>{value}</b></>}
         </div>
       ))}
     </div>

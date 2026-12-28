@@ -2293,8 +2293,9 @@ export function BottomDock({
 
   return (
     <>
-      {/* デバッグの項目と数値だけを地図左端に常時出す */}
-      {!isWide && experimentalFeaturesEnabled && debugInspectorEnabled && debugDisplayMode !== "card" && selectedQuakeId == null && (
+      {/* デバッグの項目と数値だけを常時出す。縦画面は地図左端、
+          横画面はフローティングの右横。 */}
+      {experimentalFeaturesEnabled && debugInspectorEnabled && debugDisplayMode !== "card" && selectedQuakeId == null && (!isWide || wideAnchorRect) && (
         <Suspense fallback={null}>
           <DebugEdgeList
             events={shakeEvents}
@@ -2302,6 +2303,9 @@ export function BottomDock({
             selectedId={debugSelectedId}
             tokens={tokens}
             replayPlayer={replayPlayer}
+            left={isWide ? wideAnchorRect.right + wideBtnLeftExtra + 14 : 14}
+            top={isWide ? wideAnchorRect.top + 64 : null}
+            compact={isWide}
           />
         </Suspense>
       )}
