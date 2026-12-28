@@ -835,6 +835,108 @@ function canEventsShareOrigin(a, b, params) {
   return true;
 }
 
+// 【デバッグ表示用】canEventsMergeと同じ分岐順で判定し、理由と実測値・閾値を返す。
+// 判定そのものは変えない。イベントはprocessTickの戻り値（detections配列）でも
+// 受けられるよう、detectionTimesが無ければdetectionsから組み立てる。
+// パラメータは既定値で再判定するため、設定で上書きしている場合は実際の判定と
+// ずれることがある（表示側でその旨を明示すること）。
+export function explainMergeDecision(aRaw, bRaw, externalEstimates = null, params = DEFAULT_SHAKE_DETECTION_PARAMS) {
+  const prep = (e) => e.detectionTimes ? e : {
+    ...e,
+    detectionTimes: new Map((e.detections ?? []).map(d => [d.id, d])),
+  };
+  const a = prep(aRaw), b = prep(bRaw);
+  const main = a.pointCount >= b.pointCount ? a : b;
+  const other = main === a ? b : a;
+  const metrics = {
+    rectDistanceKm: rectMinDistanceKm(a, b),
+    mergeDistanceKm: params.mergeDistanceKm,
+  };
+  const done = (merge, code, text) => ({ merge, code, text, mainId: main.id, otherId: other.id, metrics });
+
+  // 1) 主イベントのP波到達より早い検知が大半なら、別の地震として統合しない。
+  {
+    const fit = independentSourceFit(main, params);
+    if (fit && fit.cost <= params.earlyVetoMaxFitCost) {
+      const dets = [...other.detectionTimes.values()];
+      let early = 0;
+      for (const d of dets) {
+        const epi = haversineKm(fit.lat, fit.lon, d.lat, d.lon);
+        const tp = pAndSTravelSec(epi, fit.depth)[0];
+        if ((d.detectedAt - fit.originMs) / 1000 < tp - params.earlyVetoSec) early++;
+      }
+      metrics.earlyRatio = dets.length ? early / dets.length : null;
+      metrics.earlyVetoRatio = params.earlyVetoRatio;
+    }
+    if (earlierThanMainWave(main, other, params)) {
+      return done(false, "earlier-than-main-wave",
+        `統合しない：副イベントの検知の${Math.round((metrics.earlyRatio ?? 0) * 100)}%が主イベントのP波到達より早い（閾値${Math.round(params.earlyVetoRatio * 100)}%）`);
+    }
+  }
+
+  // 2) 独立した別の地震とみなせる／走時窓に入る、の判定（外部推定がある場合）。
+  if (externalEstimates) {
+    const estM = externalEstimates.get(main.id);
+    if (estM && estM.originTime != null && main.pointCount >= params.mergeTravelTimeMinMainPoints
+        && looksIndependent(other, estM, params)) {
+      return done(false, "independent-source",
+        "統合しない：副イベント単独の点震源フィットと震度の上回りから、独立した別の地震と判定");
+    }
+    if (estM && estM.originTime != null) {
+      const dets = [...other.detectionTimes.values()];
+      let inWindow = 0;
+      for (const d of dets) {
+        const epiKm = haversineKm(estM.lat, estM.lon, d.lat, d.lon);
+        const [tp, ts] = pAndSTravelSec(epiKm, estM.depthKm);
+        const lagSec = (d.detectedAt - estM.originTime) / 1000 - tp;
+        if (lagSec >= -params.mergeTravelTimeEarlySec && lagSec <= (ts - tp) + params.mergeTravelTimeLateSec) inWindow++;
+      }
+      metrics.travelWindowRatio = dets.length ? inWindow / dets.length : null;
+      metrics.travelWindowThreshold = params.mergeTravelTimeInWindowRatio;
+    }
+    if (canEventBeMergedByTravelTime(main, other, externalEstimates.get(main.id), params)) {
+      return done(true, "travel-time-window",
+        `統合する：副イベントの観測点が主イベントのP波〜S波の走時窓に収まる（窓内${metrics.travelWindowRatio != null ? Math.round(metrics.travelWindowRatio * 100) + "%" : "—"}、閾値${Math.round(params.mergeTravelTimeInWindowRatio * 100)}%）`);
+    }
+  }
+
+  // 3) 収束済みの推定同士の整合。
+  const refined = canEventsMergeByRefinedEstimate(a, b, externalEstimates, params);
+  if (refined != null) {
+    const estA = externalEstimates.get(a.id), estB = externalEstimates.get(b.id);
+    metrics.refinedDistanceKm = haversineKm(estA.lat, estA.lon, estB.lat, estB.lon);
+    metrics.refinedDistanceThresholdKm = params.mergeRefinedEstimateDistanceKm;
+    return refined
+      ? done(true, "refined-estimate", `統合する：収束済み推定同士が整合（推定間距離${metrics.refinedDistanceKm.toFixed(0)}km、近接閾値${params.mergeRefinedEstimateDistanceKm}km）`)
+      : done(false, "refined-estimate", `統合しない：収束済み推定同士が整合しない（推定間距離${metrics.refinedDistanceKm.toFixed(0)}km）`);
+  }
+
+  // 4) 領域の近さと物理チェック。
+  const originDistKm = (a.originLat != null && b.originLat != null)
+    ? haversineKm(a.originLat, a.originLon, b.originLat, b.originLon) : null;
+  metrics.originDistanceKm = originDistKm;
+  if (originDistKm != null && a.originDetectedAt != null && b.originDetectedAt != null) {
+    metrics.originElapsedSec = Math.abs(a.originDetectedAt - b.originDetectedAt) / 1000;
+    metrics.originMaxAllowedSec = originDistKm / params.mergeTimingMinSpeedKmS + params.mergeTimingMarginSec;
+  }
+  if (metrics.rectDistanceKm > params.mergeDistanceKm) {
+    const share = canEventsShareOrigin(a, b, params);
+    return share
+      ? done(true, "shared-origin", `統合する：領域間距離${metrics.rectDistanceKm.toFixed(0)}km（閾値${params.mergeDistanceKm}km）を超えるが、タイミングと震度減衰が共通震源と整合`)
+      : done(false, "shared-origin", `統合しない：領域間距離${metrics.rectDistanceKm.toFixed(0)}km（閾値${params.mergeDistanceKm}km）を超え、共通震源の整合も取れない`);
+  }
+  if (a.originLat == null || b.originLat == null || a.originDetectedAt == null || b.originDetectedAt == null) {
+    return done(true, "close-no-material", `統合する：領域間距離${metrics.rectDistanceKm.toFixed(0)}km（閾値${params.mergeDistanceKm}km）以内で、物理チェックの材料がまだ無い`);
+  }
+  if (metrics.originElapsedSec > metrics.originMaxAllowedSec) {
+    return done(false, "timing", `統合しない：起点の検知時刻差${metrics.originElapsedSec.toFixed(1)}秒が許容${metrics.originMaxAllowedSec.toFixed(1)}秒を超える`);
+  }
+  if (!checkAttenuationConsistency(a, b, params)) {
+    return done(false, "attenuation", "統合しない：震度減衰の予測と実測が整合しない");
+  }
+  return done(true, "close-consistent", `統合する：領域間距離${metrics.rectDistanceKm.toFixed(0)}km（閾値${params.mergeDistanceKm}km）以内で、タイミングと震度減衰も整合`);
+}
+
 // 【対策: 地震の検知範囲が成長すると無関係な地震同士が統合されてしまう
 // 問題】ステップ7の統合判定は、当初「バウンディングボックス同士の距離が
 // mergeDistanceKm(40km)以内」であれば、物理的な整合性を一切確認せず

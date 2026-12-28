@@ -3466,6 +3466,8 @@ export function BottomDock({
                       selectedId={debugSelectedId}
                       onSelect={onDebugSelect}
                       tokens={tokens}
+                      replayPlayer={replayPlayer}
+                      quakes={quakes}
                     />
                   </Suspense>
                 )}
