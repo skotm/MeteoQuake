@@ -45,19 +45,25 @@ export function StationMetricLegend({ mode, maxInstrumental }) {
   const schemeId = useContext(QuakeColorSchemeContext);
   const scheme = QUAKE_COLOR_SCHEMES[schemeId] || QUAKE_COLOR_SCHEMES.fill;
   if (mode === "pga") {
-    const gradient = `linear-gradient(to right, ${PGA_COLOR_BINS.map(([, c]) => c).join(", ")})`;
+    // アイコンは区間ごとの単色なので、凡例もグラデーションではなく
+    // 区間ごとの単色セグメントにして色がそのまま対応するようにする。
+    const segmentWidth = 100 / PGA_COLOR_BINS.length;
     return (
       <Glass radius={12} style={{ animation: "appear 0.35s cubic-bezier(.25,1,.5,1)" }}>
         <div style={{ padding: "7px 9px 6px", width: 152 }}>
           <div style={{ fontSize: 10, fontWeight: 700, color: `rgba(${tokens.ink},0.6)`, marginBottom: 4 }}>
             最大加速度 (gal)
           </div>
-          <div style={{ height: 8, borderRadius: 3, background: gradient }}/>
+          <div style={{ display: "flex", height: 8, borderRadius: 3, overflow: "hidden" }}>
+            {PGA_COLOR_BINS.map(([, c]) => (
+              <div key={c} style={{ flex: 1, background: c }}/>
+            ))}
+          </div>
           <div style={{ position: "relative", height: 14, marginTop: 2 }}>
             {PGA_LEGEND_TICKS.map((t, i) => (
               <span key={t} className="mono" style={{
                 position: "absolute", top: 0,
-                left: `${(i + 1) / (PGA_LEGEND_TICKS.length + 1) * 100}%`,
+                left: `${PGA_COLOR_BINS.findIndex(([min]) => min === t) * segmentWidth}%`,
                 transform: "translateX(-50%)",
                 fontSize: 9.5, fontWeight: 600, color: `rgba(${tokens.ink},0.6)`,
               }}>{t}</span>
