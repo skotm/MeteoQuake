@@ -71,6 +71,7 @@ export function SettingsBody({
   stationListDisplayMode, onChangeStationListDisplayMode,
   experimentalFeaturesEnabled, onChangeExperimentalFeaturesEnabled,
   debugInspectorEnabled = false, onChangeDebugInspectorEnabled = () => {},
+  debugDisplayMode = "both", onChangeDebugDisplayMode = () => {},
   // realtimeApiToken, onChangeRealtimeApiToken, // 【廃止】APIトークン入力機能廃止に伴いコメントアウト
   replayPlayer,
   realtimeRisingEnabled, onChangeRealtimeRisingEnabled,
@@ -939,6 +940,15 @@ export function SettingsBody({
               checked={debugInspectorEnabled}
               onChange={() => onChangeDebugInspectorEnabled(!debugInspectorEnabled)}
             />
+            {debugInspectorEnabled && (
+              <SettingsSegmentRow
+                label="デバッグ表示の場所"
+                description="カードはフローティング内、左端は地図の左端に項目と数値だけを並べます。"
+                value={debugDisplayMode}
+                options={[{ value: "card", label: "カード" }, { value: "edge", label: "左端" }, { value: "both", label: "両方" }]}
+                onChange={onChangeDebugDisplayMode}
+              />
+            )}
           </SettingsCard>
         )}
         {experimentalFeaturesEnabled && (

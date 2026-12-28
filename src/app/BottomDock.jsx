@@ -95,6 +95,7 @@ export function BottomDock({
   stationListDisplayMode, onChangeStationListDisplayMode,
   experimentalFeaturesEnabled, onChangeExperimentalFeaturesEnabled,
   debugInspectorEnabled = false, onChangeDebugInspectorEnabled = () => {},
+  debugDisplayMode = "both", onChangeDebugDisplayMode = () => {},
   debugSelectedId = null, onDebugSelect = () => {},
   // realtimeApiToken, onChangeRealtimeApiToken, // 【廃止】APIトークン入力機能廃止に伴いコメントアウト
   replayPlayer,
@@ -2292,8 +2293,8 @@ export function BottomDock({
 
   return (
     <>
-      {/* フローティングが閉じている間は、デバッグの項目と数値だけを地図左端に出す */}
-      {!isWide && snapIndex === 0 && experimentalFeaturesEnabled && debugInspectorEnabled && selectedQuakeId == null && (
+      {/* デバッグの項目と数値だけを地図左端に常時出す */}
+      {!isWide && experimentalFeaturesEnabled && debugInspectorEnabled && debugDisplayMode !== "card" && selectedQuakeId == null && (
         <Suspense fallback={null}>
           <DebugEdgeList
             events={shakeEvents}
@@ -3291,6 +3292,8 @@ export function BottomDock({
                   onChangeExperimentalFeaturesEnabled={onChangeExperimentalFeaturesEnabled}
                   debugInspectorEnabled={debugInspectorEnabled}
                   onChangeDebugInspectorEnabled={onChangeDebugInspectorEnabled}
+                  debugDisplayMode={debugDisplayMode}
+                  onChangeDebugDisplayMode={onChangeDebugDisplayMode}
                   /* realtimeApiToken={realtimeApiToken} */
                   replayPlayer={replayPlayer}
                   /* onChangeRealtimeApiToken={onChangeRealtimeApiToken} */
@@ -3469,7 +3472,7 @@ export function BottomDock({
                 {/* 揺れ検知エンジンが検出したイベント(確定分のみ)。緊急地震速報の
                     下・平常時の内容の上に並べる。未確定のものは地図上のみで示し、
                     このリストにはノイズを避けるため出さない。 */}
-                {experimentalFeaturesEnabled && debugInspectorEnabled && selectedQuakeId == null && (
+                {experimentalFeaturesEnabled && debugInspectorEnabled && debugDisplayMode !== "edge" && selectedQuakeId == null && (
                   <Suspense fallback={null}>
                     <DebugPanel
                       events={shakeEvents}
