@@ -52,3 +52,11 @@ test("サマリーは推定の欠けた値をnullのまま返す", () => {
   assert.equal(s.firstDetectedAt, 30);
   assert.equal(s.estimate, null);
 });
+
+test("選択中イベントは明示選択を優先し、消えたら点数最多へ戻る", async () => {
+  const { pickSelectedDebugEvent } = await import("../src/app/debugInspectorModel.js");
+  const evs = [{ id: 1, pointCount: 10 }, { id: 2, pointCount: 50 }];
+  assert.equal(pickSelectedDebugEvent(evs, 1).id, 1);
+  assert.equal(pickSelectedDebugEvent(evs, 99).id, 2);
+  assert.equal(pickSelectedDebugEvent([], null), null);
+});
