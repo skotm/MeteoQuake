@@ -207,6 +207,7 @@ export function DebugEdgeList({ events, estimates, selectedId, tokens, replayPla
       zIndex: 40, pointerEvents: "none", textAlign: "left",
       fontVariantNumeric: "tabular-nums",
       textShadow: ink === "255,255,255" ? "0 1px 3px rgba(0,0,0,0.55)" : "0 1px 3px rgba(255,255,255,0.75)",
+      ...(compact ? { display: "grid", gridTemplateColumns: "auto auto", columnGap: 18, alignContent: "start" } : {}),
     }}>
       {rows.map(([label, value], i) => (
         <div key={label} style={{ fontSize: compact ? (i === 0 ? 13 : 11) : (i === 0 ? 15 : 13), lineHeight: compact ? 1.45 : 1.55, color: dim }}>

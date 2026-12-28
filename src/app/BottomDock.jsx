@@ -189,7 +189,16 @@ export function BottomDock({
     };
     update();
     window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
+    const ro = typeof ResizeObserver !== "undefined" && wideContentRef.current
+      ? new ResizeObserver(update) : null;
+    if (ro && wideContentRef.current) ro.observe(wideContentRef.current);
+    // 出現アニメーション(transform)中に測ると上端がずれるため、落ち着いた頃にも測り直す。
+    const timers = [120, 350, 700].map(ms => setTimeout(update, ms));
+    return () => {
+      window.removeEventListener("resize", update);
+      if (ro) ro.disconnect();
+      timers.forEach(clearTimeout);
+    };
   }, [isWide, active, selectedQuakeId, settingsPath]);
 
   // 地震タブの表示モード。"realtime" = リアルタイム(強震モニタ・緊急地震速報・地震リスト)、
@@ -2304,7 +2313,7 @@ export function BottomDock({
             tokens={tokens}
             replayPlayer={replayPlayer}
             left={isWide ? wideAnchorRect.right + wideBtnLeftExtra + 14 : 14}
-            top={isWide ? wideAnchorRect.top + 64 : null}
+            top={isWide ? wideSmallBtnTop + 56 : null}
             compact={isWide}
           />
         </Suspense>
