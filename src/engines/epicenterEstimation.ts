@@ -1562,6 +1562,8 @@ function estimateEpicenterCore(event, allStations, now, opts) {
     // ESTIMATION点)の誤差の合計なので、1点あたりの誤差は、全検知点数(pointCount)
     // ではなくこちらで割る必要がある。
     estimationPointCount: estimationDetections.length,
+    // デバッグ表示用: 実際に推定に使った観測点のid一覧。
+    estimationDetectionIds: estimationDetections.map(d => d.id),
     // 到達時刻だけの誤差(重み付きRMS、ミリ秒)。errorLevelには、震度の較正や
     // S-P時間のペナルティなども混ざっていて、到達時刻の合い具合を表す値としては
     // 使えない(実データのリプレイで、位置が合っていてもRMS換算で1〜5秒になった)。
@@ -1911,6 +1913,7 @@ function estimateGlobalPass(event, cur, allStations, now) {
     uniquenessConfirmed,
     azimuthalGapDeg: computeAzimuthalGapDeg(picked.lat, picked.lon, near),
     estimationPointCount: near.length,
+    estimationDetectionIds: near.map(d => d.id),
     timeRmsMs: computeTimeResidualRmsMs(picked, near, nearWeights),
     magnitude: mf ? mf.magnitude : cur.magnitude,
     magnitudeAtBound: mf ? (mf.magnitude <= MAGNITUDE_MIN + 1e-9 || mf.magnitude >= magnitudeMaxActive - 1e-9) : false,
