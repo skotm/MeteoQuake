@@ -59,67 +59,85 @@ function useDebugSnapshot(events, estimates, withLog) {
   return { snapshot, log };
 }
 
+// 地図側の線と候補点。SVGで重ねると地図移動に1フレーム遅れてズレるため、
+// MapLibreのGeoJSONレイヤーとして描き、移動には地図側で追従させる。
+// 震源マーカー自体は通常表示（円＋十字）が担うので、ここでは描かない。
 export function DebugLinesOverlay({ events, estimates, map, selectedId }) {
   const { snapshot } = useDebugSnapshot(events, estimates, false);
-  const [mapTick, setMapTick] = useState(0);
-  useEffect(() => {
-    if (!map || typeof map.on !== "function") return undefined;
-    const onMove = () => setMapTick(t => t + 1);
-    map.on("move", onMove);
-    return () => { if (typeof map.off === "function") map.off("move", onMove); };
-  }, [map]);
-
   const selected = pickSelectedDebugEvent(snapshot.events, selectedId);
   const est = selected ? snapshot.estimates.get(selected.id) : null;
-  const linePoints = useMemo(() => {
-    void mapTick;
-    if (!map || typeof map.project !== "function" || !selected || !est || est.lat == null) return null;
-    try {
-      const origin = map.project([est.lon, est.lat]);
-      const dets = selectDebugLineDetections(selected.detections);
-      return { origin, points: dets.map(d => map.project([d.lon, d.lat])) };
-    } catch {
-      return null;
-    }
-  }, [map, mapTick, selected, est]);
-
   const candidates = useMemo(
     () => computeDebugCandidates(selected, est, pTravelSec),
     [selected, est],
   );
-  const candidatePoints = useMemo(() => {
-    void mapTick;
-    if (!map || typeof map.project !== "function") return [];
-    try { return candidates.map(c => ({ ...c, pt: map.project([c.lon, c.lat]) })); }
-    catch { return []; }
-  }, [map, mapTick, candidates]);
 
-  if (!linePoints) return null;
-  const lines = (stroke, width) => (
-    <g stroke={stroke} strokeWidth={width}>
-      {linePoints.points.map((p, i) => (
-        <line key={i} x1={linePoints.origin.x} y1={linePoints.origin.y} x2={p.x} y2={p.y} />
-      ))}
-    </g>
-  );
-  return (
-    <svg
-      aria-hidden="true"
-      style={{ position: "absolute", inset: 0, width: "100%", height: "100%", zIndex: 20, pointerEvents: "none" }}
-    >
-      {/* 明るい地図でも暗い地図でも見えるよう、暗い下地＋白い線の二重描き */}
-      {lines("rgba(0,0,0,0.38)", 2.2)}
-      {lines("rgba(255,255,255,0.75)", 1.1)}
-      {candidatePoints.map((c, i) => (
-        <circle key={i} cx={c.pt.x} cy={c.pt.y} r="3" fill="#fff" opacity={Math.max(0.2, 0.9 - i * 0.07)} stroke="rgba(0,0,0,0.4)" strokeWidth="0.8" />
-      ))}
-      <g transform={`translate(${linePoints.origin.x},${linePoints.origin.y})`} fill="none">
-        <circle r="9" stroke="rgba(0,0,0,0.45)" strokeWidth="3" />
-        <circle r="9" stroke="#fff" strokeWidth="1.8" />
-        <path d="M-6,0H6M0,-6V6" stroke="#fff" strokeWidth="1.8" />
-      </g>
-    </svg>
-  );
+  useEffect(() => {
+    if (!map || typeof map.addSource !== "function") return undefined;
+    const ensure = () => {
+      try {
+        if (!map.getSource("debug-lines")) {
+          map.addSource("debug-lines", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+          // 明るい地図でも暗い地図でも見えるよう、暗い下地＋白い線の二重描き
+          map.addLayer({
+            id: "debug-lines-under", type: "line", source: "debug-lines",
+            filter: ["==", ["get", "kind"], "line"],
+            paint: { "line-color": "#000000", "line-opacity": 0.38, "line-width": 2.2 },
+          });
+          map.addLayer({
+            id: "debug-lines-main", type: "line", source: "debug-lines",
+            filter: ["==", ["get", "kind"], "line"],
+            paint: { "line-color": "#ffffff", "line-opacity": 0.75, "line-width": 1.1 },
+          });
+          map.addLayer({
+            id: "debug-candidates", type: "circle", source: "debug-lines",
+            filter: ["==", ["get", "kind"], "candidate"],
+            paint: {
+              "circle-radius": 3, "circle-color": "#ffffff",
+              "circle-opacity": ["get", "opacity"],
+              "circle-stroke-color": "#000000", "circle-stroke-opacity": 0.4, "circle-stroke-width": 0.8,
+            },
+          });
+        }
+      } catch { /* スタイル未読込時は次のtickで再試行する */ }
+    };
+    ensure();
+    const timer = setInterval(ensure, 1000);
+    return () => {
+      clearInterval(timer);
+      try {
+        for (const id of ["debug-candidates", "debug-lines-main", "debug-lines-under"]) {
+          if (map.getLayer(id)) map.removeLayer(id);
+        }
+        if (map.getSource("debug-lines")) map.removeSource("debug-lines");
+      } catch { /* 地図が既に破棄されている場合は何もしない */ }
+    };
+  }, [map]);
+
+  useEffect(() => {
+    if (!map || typeof map.getSource !== "function") return;
+    const source = map.getSource("debug-lines");
+    if (!source || typeof source.setData !== "function") return;
+    const features = [];
+    if (selected && est && est.lat != null) {
+      for (const d of selectDebugLineDetections(selected.detections)) {
+        features.push({
+          type: "Feature",
+          geometry: { type: "LineString", coordinates: [[est.lon, est.lat], [d.lon, d.lat]] },
+          properties: { kind: "line" },
+        });
+      }
+      candidates.forEach((c, i) => {
+        features.push({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [c.lon, c.lat] },
+          properties: { kind: "candidate", opacity: Math.max(0.2, 0.9 - i * 0.07) },
+        });
+      });
+    }
+    try { source.setData({ type: "FeatureCollection", features }); } catch { /* noop */ }
+  }, [map, snapshot, selected, est, candidates]);
+
+  return null;
 }
 
 export default function DebugPanel({ events, estimates, modeLabel, eewActive, selectedId, onSelect, tokens, replayPlayer = null, quakes = [] }) {
