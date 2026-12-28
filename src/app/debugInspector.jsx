@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   appendDebugLog,
+  compareWithFinalQuake,
+  computeDebugCandidates,
+  computeDebugResiduals,
   diffDebugEventLog,
   pickSelectedDebugEvent,
   selectDebugLineDetections,
   summarizeDebugEvent,
 } from "./debugInspectorModel";
+import { explainMergeDecision, pAndSTravelSec } from "../engines/shakeDetection";
+
+const pTravelSec = (epiKm, depthKm) => pAndSTravelSec(epiKm, depthKm)[0];
 
 /* ─────────────────────────────────────────────────────
    検知・統合・震源推定デバッグ表示（実験的機能）
@@ -77,6 +83,17 @@ export function DebugLinesOverlay({ events, estimates, map, selectedId }) {
     }
   }, [map, mapTick, selected, est]);
 
+  const candidates = useMemo(
+    () => computeDebugCandidates(selected, est, pTravelSec),
+    [selected, est],
+  );
+  const candidatePoints = useMemo(() => {
+    void mapTick;
+    if (!map || typeof map.project !== "function") return [];
+    try { return candidates.map(c => ({ ...c, pt: map.project([c.lon, c.lat]) })); }
+    catch { return []; }
+  }, [map, mapTick, candidates]);
+
   if (!linePoints) return null;
   const lines = (stroke, width) => (
     <g stroke={stroke} strokeWidth={width}>
@@ -93,6 +110,9 @@ export function DebugLinesOverlay({ events, estimates, map, selectedId }) {
       {/* 明るい地図でも暗い地図でも見えるよう、暗い下地＋白い線の二重描き */}
       {lines("rgba(0,0,0,0.38)", 2.2)}
       {lines("rgba(255,255,255,0.75)", 1.1)}
+      {candidatePoints.map((c, i) => (
+        <circle key={i} cx={c.pt.x} cy={c.pt.y} r="3" fill="#fff" opacity={Math.max(0.2, 0.9 - i * 0.07)} stroke="rgba(0,0,0,0.4)" strokeWidth="0.8" />
+      ))}
       <g transform={`translate(${linePoints.origin.x},${linePoints.origin.y})`} fill="none">
         <circle r="9" stroke="rgba(0,0,0,0.45)" strokeWidth="3" />
         <circle r="9" stroke="#fff" strokeWidth="1.8" />
@@ -102,7 +122,7 @@ export function DebugLinesOverlay({ events, estimates, map, selectedId }) {
   );
 }
 
-export default function DebugPanel({ events, estimates, modeLabel, eewActive, selectedId, onSelect, tokens }) {
+export default function DebugPanel({ events, estimates, modeLabel, eewActive, selectedId, onSelect, tokens, replayPlayer = null, quakes = [] }) {
   const [expanded, setExpanded] = useState(false);
   const { snapshot, log } = useDebugSnapshot(events, estimates, true);
   const ink = tokens?.ink ?? "255,255,255";
@@ -116,6 +136,54 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
   const est = summary?.estimate ?? null;
   const lastLog = log.length > 0 ? log[log.length - 1] : null;
   const otherCount = Math.max(0, snapshot.events.length - 1);
+
+  // フェーズ2: 統合判定の理由（選択中 vs 他イベント、最大5件）。
+  // 展開中だけ、既定パラメータで再判定して表示する。
+  const mergeReasons = useMemo(() => {
+    if (!expanded || !selected) return [];
+    return snapshot.events
+      .filter(e => e.id !== selected.id)
+      .slice(0, 5)
+      .map(other => {
+        try { return { other, result: explainMergeDecision(selected, other, snapshot.estimates) }; }
+        catch { return { other, result: null }; }
+      });
+  }, [expanded, selected, snapshot]);
+  const residuals = useMemo(
+    () => (expanded ? computeDebugResiduals(selected, est, pTravelSec) : []),
+    [expanded, selected, est],
+  );
+  const candidates = useMemo(
+    () => (expanded ? computeDebugCandidates(selected, est, pTravelSec) : []),
+    [expanded, selected, est],
+  );
+  const finalCompare = useMemo(
+    () => (replayPlayer?.loaded ? compareWithFinalQuake(est, quakes) : null),
+    [replayPlayer?.loaded, est, quakes],
+  );
+
+  const exportSnapshot = (kind) => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      mode: modeLabel,
+      selected: summary,
+      events: snapshot.events.map(e => summarizeDebugEvent(e, snapshot.estimates.get(e.id))),
+      mergeReasons: mergeReasons.map(({ other, result }) => ({ otherId: other.id, ...result })),
+      residualsTop: residuals.slice(0, 30),
+      candidates,
+      log,
+    };
+    const text = kind === "json"
+      ? JSON.stringify(payload, null, 2)
+      : ["eventId,pointCount,confirmed,magnitude,depthKm,confidence",
+         ...payload.events.map(e => [e.id, e.pointCount, e.confirmed, e.estimate?.magnitude ?? "", e.estimate?.depthKm ?? "", e.estimate?.confidence ?? ""].join(","))].join("\n");
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `meteoquake-debug-snapshot.${kind}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div style={{
@@ -230,6 +298,86 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
             </>
           )}
 
+          {mergeReasons.length > 0 && (
+            <Section title="統合判定の理由" faint={faint}>
+              <div style={{ fontSize: 12.5, lineHeight: 1.65, color: dim }}>
+                {mergeReasons.map(({ other, result }) => (
+                  <div key={other.id} style={{ padding: "3px 0", borderBottom: `1px solid rgba(${ink},0.08)` }}>
+                    <b style={{ color: text }}>イベント{selected.id} × イベント{other.id}</b><br />
+                    {result ? result.text : "判定を再現できなかった"}
+                  </div>
+                ))}
+                <div style={{ marginTop: 6, fontSize: 11.5, color: faint }}>
+                  既定パラメータでの再判定。設定で検知方式を変えている場合は実際の判定とずれることがある。
+                </div>
+              </div>
+            </Section>
+          )}
+
+          {residuals.length > 0 && (
+            <Section title="観測点の残差（大きい順）" faint={faint}>
+              <div style={{ fontSize: 12, color: dim, lineHeight: 1.7, fontVariantNumeric: "tabular-nums" }}>
+                {residuals.slice(0, 10).map(r => (
+                  <div key={r.id} style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span>震央距離 {r.epiKm.toFixed(0)}km{r.intensity != null ? `　震度${r.intensity.toFixed(1)}` : ""}</span>
+                    <b style={{ color: Math.abs(r.residualSec) >= 3 ? "#e8930c" : text }}>
+                      {r.residualSec >= 0 ? "+" : ""}{r.residualSec.toFixed(2)}秒
+                    </b>
+                  </div>
+                ))}
+                <div style={{ marginTop: 4, fontSize: 11.5, color: faint }}>
+                  残差3秒以上 {residuals.filter(r => Math.abs(r.residualSec) >= 3).length}点／全{residuals.length}点。
+                  推定使用点数は{est?.estimationPointCount ?? "—"}点で、残りは上限で間引かれている。
+                </div>
+              </div>
+            </Section>
+          )}
+
+          {candidates.length > 0 && (
+            <Section title="候補点（残差RMSの格子評価）" faint={faint}>
+              <div style={{ fontSize: 12, color: dim, lineHeight: 1.7, fontVariantNumeric: "tabular-nums" }}>
+                {candidates.slice(0, 5).map((c, i) => (
+                  <div key={i} style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span>{c.lat.toFixed(2)}, {c.lon.toFixed(2)}　深さ{c.depthKm}km</span>
+                    <b style={{ color: text }}>RMS {c.rmsSec.toFixed(2)}秒</b>
+                  </div>
+                ))}
+                <div style={{ marginTop: 4, fontSize: 11.5, color: faint }}>
+                  地図上の白点が候補点。推定本体の探索とは別の簡易評価。
+                </div>
+              </div>
+            </Section>
+          )}
+
+          {replayPlayer?.loaded && (
+            <Section title="リプレイ" faint={faint}>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <DebugButton ink={ink} text={text} onClick={() => replayPlayer.seek(Math.max(0, replayPlayer.currentIndex - 1))}>−1コマ</DebugButton>
+                <DebugButton ink={ink} text={text} onClick={() => (replayPlayer.isPlaying ? replayPlayer.pause() : replayPlayer.play())}>
+                  {replayPlayer.isPlaying ? "一時停止" : "再生"}
+                </DebugButton>
+                <DebugButton ink={ink} text={text} onClick={() => replayPlayer.seek(Math.min(replayPlayer.frames.length - 1, replayPlayer.currentIndex + 1))}>+1コマ</DebugButton>
+                {[0.5, 1, 2, 4].map(sp => (
+                  <DebugButton key={sp} ink={ink} text={text} active={replayPlayer.speed === sp} onClick={() => replayPlayer.setSpeed(sp)}>{sp}倍</DebugButton>
+                ))}
+              </div>
+              {finalCompare && (
+                <div style={{ marginTop: 8, fontSize: 12.5, color: dim, lineHeight: 1.65 }}>
+                  確定震源（{finalCompare.place}）との差：水平 {finalCompare.horizontalKm.toFixed(0)}km
+                  {finalCompare.depthDiffKm != null ? `、深さ ${finalCompare.depthDiffKm >= 0 ? "+" : ""}${finalCompare.depthDiffKm.toFixed(0)}km` : ""}
+                  {finalCompare.magnitudeDiff != null ? `、M ${finalCompare.magnitudeDiff >= 0 ? "+" : ""}${finalCompare.magnitudeDiff.toFixed(1)}` : ""}
+                </div>
+              )}
+            </Section>
+          )}
+
+          <Section title="スナップショット" faint={faint}>
+            <div style={{ display: "flex", gap: 6 }}>
+              <DebugButton ink={ink} text={text} onClick={() => exportSnapshot("json")}>JSONを保存</DebugButton>
+              <DebugButton ink={ink} text={text} onClick={() => exportSnapshot("csv")}>CSVを保存</DebugButton>
+            </div>
+          </Section>
+
           <Section title="時系列ログ" faint={faint}>
             {log.length === 0 ? (
               <div style={{ fontSize: 12.5, color: dim }}>まだ記録なし</div>
@@ -243,13 +391,27 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
                 ))}
               </div>
             )}
-            <div style={{ marginTop: 8, fontSize: 11.5, color: faint, lineHeight: 1.6 }}>
-              統合・取消の理由、候補点、観測点ごとの残差は次の段階で追加予定。
-            </div>
           </Section>
         </div>
       )}
     </div>
+  );
+}
+
+function DebugButton({ ink, text, active, onClick, children }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        border: `1px solid rgba(${ink},0.2)`, borderRadius: 8, padding: "6px 10px",
+        background: active ? text : "transparent",
+        color: active ? `rgba(${ink === "255,255,255" ? "23,23,26" : "255,255,255"},1)` : text,
+        fontSize: 12.5, fontWeight: 600, cursor: "pointer",
+      }}
+    >
+      {children}
+    </button>
   );
 }
 
