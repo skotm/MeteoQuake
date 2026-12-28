@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, lazy, Suspense } from "react";
 import { useRealtimeStream } from "./useRealtimeStream";
 import { useReplayPlayer } from "./useReplayPlayer";
 import { buildReplayEewsAt } from "./replayEew";
@@ -23,7 +23,7 @@ import { parseWolfxTsunami, mergeWolfxObservations, matchTideStationByName } fro
 import { useWolfxDetail } from "./app/useWolfxDetail";
 import { attachLongPeriod, buildTestLongPeriodInfo, eventIdMinuteKey } from "./longPeriod";
 const EMPTY_LONG_PERIOD = new Map();
-import { clampQuakeFetchLimit, loadStoredMapColorOverrides, saveMapColorOverrides, loadStoredAreaFillEnabled, loadStoredCityFillZoom, saveCityFillZoom, loadStoredBoundaryLineColorId, loadStoredEpicenterCirclesEnabled, loadStoredEpicenterEstimationEnabled, loadStoredShowLowConfidenceEstimates, loadStoredEstIntensityEnabled, loadStoredExperimentalFeaturesEnabled, loadStoredFaultsEnabled, loadStoredPlateBoundariesEnabled, loadStoredQuakeFetchLimit, loadStoredRealtimeIntensityThreshold, loadStoredRealtimeRisingEnabled, loadStoredReplayJmaColorEnabled, loadStoredTabPlacement, saveTabPlacement, resolveTabPlacement, TAB_PLACEMENT_VARIANTS_ENABLED, loadStoredDisplayInsets, saveDisplayInsets, loadStoredShakeEventCardsEnabled, saveShakeEventCardsEnabled, loadStoredLongPeriodEnabled, saveLongPeriodEnabled, loadStoredQuakeSource, saveQuakeSource, loadStoredReplayPastQuakesEnabled, saveReplayPastQuakesEnabled, loadStoredShakeDetectionEnabled, loadStoredGridDetectionEnabled, loadStoredGridCellsVisible, loadStoredDetectedOutlineEnabled, saveGridDetectionEnabled, saveGridCellsVisible, saveDetectedOutlineEnabled, loadStoredWeakArrayDetectionEnabled, loadStoredStationListDisplayMode, saveAreaFillEnabled, saveBoundaryLineColorId, saveEpicenterCirclesEnabled, saveEpicenterEstimationEnabled, saveShowLowConfidenceEstimates, saveEstIntensityEnabled, saveExperimentalFeaturesEnabled, saveFaultsEnabled, savePlateBoundariesEnabled, saveQuakeFetchLimit, saveRealtimeIntensityThreshold, saveRealtimeRisingEnabled, saveReplayJmaColorEnabled, saveShakeDetectionEnabled, saveWeakArrayDetectionEnabled, saveStationListDisplayMode, loadStoredCameraSettings, saveCameraSettings } from "./app/settingsStorage";
+import { clampQuakeFetchLimit, loadStoredMapColorOverrides, saveMapColorOverrides, loadStoredAreaFillEnabled, loadStoredCityFillZoom, saveCityFillZoom, loadStoredBoundaryLineColorId, loadStoredEpicenterCirclesEnabled, loadStoredEpicenterEstimationEnabled, loadStoredShowLowConfidenceEstimates, loadStoredEstIntensityEnabled, loadStoredExperimentalFeaturesEnabled, loadStoredDebugInspectorEnabled, loadStoredFaultsEnabled, loadStoredPlateBoundariesEnabled, loadStoredQuakeFetchLimit, loadStoredRealtimeIntensityThreshold, loadStoredRealtimeRisingEnabled, loadStoredReplayJmaColorEnabled, loadStoredTabPlacement, saveTabPlacement, resolveTabPlacement, TAB_PLACEMENT_VARIANTS_ENABLED, loadStoredDisplayInsets, saveDisplayInsets, loadStoredShakeEventCardsEnabled, saveShakeEventCardsEnabled, loadStoredLongPeriodEnabled, saveLongPeriodEnabled, loadStoredQuakeSource, saveQuakeSource, loadStoredReplayPastQuakesEnabled, saveReplayPastQuakesEnabled, loadStoredShakeDetectionEnabled, loadStoredGridDetectionEnabled, loadStoredGridCellsVisible, loadStoredDetectedOutlineEnabled, saveGridDetectionEnabled, saveGridCellsVisible, saveDetectedOutlineEnabled, loadStoredWeakArrayDetectionEnabled, loadStoredStationListDisplayMode, saveAreaFillEnabled, saveBoundaryLineColorId, saveEpicenterCirclesEnabled, saveEpicenterEstimationEnabled, saveShowLowConfidenceEstimates, saveEstIntensityEnabled, saveExperimentalFeaturesEnabled, saveDebugInspectorEnabled, saveFaultsEnabled, savePlateBoundariesEnabled, saveQuakeFetchLimit, saveRealtimeIntensityThreshold, saveRealtimeRisingEnabled, saveReplayJmaColorEnabled, saveShakeDetectionEnabled, saveWeakArrayDetectionEnabled, saveStationListDisplayMode, loadStoredCameraSettings, saveCameraSettings } from "./app/settingsStorage";
 import { computeEewVisibility, shouldRevealIncomingEew } from "./app/eewVisibility";
 import { EEW_CANCEL_LINGER_MS, EEW_MAX_CONCURRENT, EEW_STALE_MS, connectQuakeWebSocket, connectWolfxEewWebSocket, fetchLatestFreshEew, fetchLatestFreshEewFromWolfx } from "./app/liveFeeds";
 import { loadEpicenterNamesData, loadGeoData, loadTsunamiAreasData } from "./app/mapDataLoaders";
@@ -65,6 +65,8 @@ import { NowcastLegend, PrecipLegend, RiskLegend, RiverLegend, WarningLegend, Wd
 import { AmedasLegend } from "./app/amedasUi";
 import { fetchWarningLevelMap_combined, loadWarningAreaNameIndex } from "./app/warnings";
 import { BottomDock } from "./app/BottomDock";
+// デバッグ表示はONにしたときだけ読み込む（通常時の初期JSを増やさない）。
+const DebugInspector = lazy(() => import("./app/debugInspector"));
 
 // ブラウザのアイドル時間に処理を実行する(対応しない環境では少し遅らせて実行)。
 // 起動直後のクリティカルパス(地図の初期化など)と競合させたくない先読みに使う。
@@ -535,6 +537,11 @@ export default function App() {
 
   // 実験的・テスト機能のON/OFF。設定「詳細設定」内のトグルで操作し、localStorageに永続化する。
   const [experimentalFeaturesEnabled, setExperimentalFeaturesEnabledState] = useState(loadStoredExperimentalFeaturesEnabled);
+  const [debugInspectorEnabled, setDebugInspectorEnabledState] = useState(loadStoredDebugInspectorEnabled);
+  function handleChangeDebugInspectorEnabled(next) {
+    setDebugInspectorEnabledState(next);
+    saveDebugInspectorEnabled(next);
+  }
 
   function handleChangeExperimentalFeaturesEnabled(next) {
     setExperimentalFeaturesEnabledState(next);
@@ -3805,6 +3812,19 @@ export default function App() {
           showTrueEpicenterMark={shakeTestForm.showTrueEpicenter !== false}
         />
 
+        {experimentalFeaturesEnabled && debugInspectorEnabled && (effectiveNav === "realtime" || replayPlayer.loaded) && (
+          <Suspense fallback={null}>
+            <DebugInspector
+              events={shakeEvents}
+              estimates={epicenterEstimates}
+              map={map}
+              modeLabel={replayPlayer.loaded ? "リプレイ" : "リアルタイム"}
+              eewActive={realEewActive}
+              isWide={isWide}
+            />
+          </Suspense>
+        )}
+
         {/* 震度凡例 — 地震を選択している間だけ、画面右上に縦並びで浮かぶ。
             緊急地震速報の詳細を表示中(eewDetailOpen)は、EEW側に別の凡例
             (震度の予測範囲の凡例)があるため、こちらは隠す。これが無いと、
@@ -4324,6 +4344,8 @@ export default function App() {
                   onChangeStationListDisplayMode={handleChangeStationListDisplayMode}
                   experimentalFeaturesEnabled={experimentalFeaturesEnabled}
                   onChangeExperimentalFeaturesEnabled={handleChangeExperimentalFeaturesEnabled}
+                  debugInspectorEnabled={debugInspectorEnabled}
+                  onChangeDebugInspectorEnabled={handleChangeDebugInspectorEnabled}
                   /* realtimeApiToken={realtimeApiToken} */
                   replayPlayer={replayPlayer}
                   /* onChangeRealtimeApiToken={updateRealtimeApiToken} */
@@ -4520,6 +4542,8 @@ export default function App() {
               onChangeStationListDisplayMode={handleChangeStationListDisplayMode}
               experimentalFeaturesEnabled={experimentalFeaturesEnabled}
               onChangeExperimentalFeaturesEnabled={handleChangeExperimentalFeaturesEnabled}
+              debugInspectorEnabled={debugInspectorEnabled}
+              onChangeDebugInspectorEnabled={handleChangeDebugInspectorEnabled}
               /* realtimeApiToken={realtimeApiToken} */
               replayPlayer={replayPlayer}
               /* onChangeRealtimeApiToken={updateRealtimeApiToken} */

@@ -275,6 +275,25 @@ export function loadStoredExperimentalFeaturesEnabled() {
   return false;
 }
 
+const DEBUG_INSPECTOR_STORAGE_KEY = "debugInspectorEnabled";
+
+export function loadStoredDebugInspectorEnabled() {
+  try {
+    return localStorage.getItem(DEBUG_INSPECTOR_STORAGE_KEY) === "true";
+  } catch (err) {
+    console.warn("デバッグ表示の設定を読み込めませんでした:", err);
+  }
+  return false;
+}
+
+export function saveDebugInspectorEnabled(enabled) {
+  try {
+    localStorage.setItem(DEBUG_INSPECTOR_STORAGE_KEY, String(enabled));
+  } catch (err) {
+    console.warn("デバッグ表示の設定を保存できませんでした:", err);
+  }
+}
+
 export function saveExperimentalFeaturesEnabled(enabled) {
   try {
     localStorage.setItem(EXPERIMENTAL_FEATURES_STORAGE_KEY, String(enabled));

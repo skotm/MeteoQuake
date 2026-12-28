@@ -70,6 +70,7 @@ export function SettingsBody({
   quakeFetchLimit, onChangeQuakeFetchLimit,
   stationListDisplayMode, onChangeStationListDisplayMode,
   experimentalFeaturesEnabled, onChangeExperimentalFeaturesEnabled,
+  debugInspectorEnabled = false, onChangeDebugInspectorEnabled = () => {},
   // realtimeApiToken, onChangeRealtimeApiToken, // 【廃止】APIトークン入力機能廃止に伴いコメントアウト
   replayPlayer,
   realtimeRisingEnabled, onChangeRealtimeRisingEnabled,
@@ -930,6 +931,16 @@ export function SettingsBody({
             onChange={() => onChangeExperimentalFeaturesEnabled(!experimentalFeaturesEnabled)}
           />
         </SettingsCard>
+        {experimentalFeaturesEnabled && (
+          <SettingsCard>
+            <SettingsToggleRow
+              label="検知・推定デバッグ表示"
+              description="揺れ検知・統合・震源推定の内部状態を、リアルタイムとリプレイの地図上に小さく表示します。表示のみで検知・推定の結果は変わりません。"
+              checked={debugInspectorEnabled}
+              onChange={() => onChangeDebugInspectorEnabled(!debugInspectorEnabled)}
+            />
+          </SettingsCard>
+        )}
         {experimentalFeaturesEnabled && (
           <SettingsCard>
             <SettingsMenuRow
