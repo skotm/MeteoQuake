@@ -129,7 +129,10 @@ export function DebugLinesOverlay({ events, estimates, map, selectedId }) {
     const perEventCap = Math.max(10, Math.floor(120 / Math.max(1, withEst.length)));
     for (const ev of withEst) {
       const e = snapshot.estimates.get(ev.id);
-      for (const d of selectDebugLineDetections(ev.detections, perEventCap)) {
+      // 線は実際に推定に使った観測点だけに引く(使っていない検知点には引かない)。
+      const usedIds = e?.estimationDetectionIds ? new Set(e.estimationDetectionIds) : null;
+      const lineDetections = usedIds ? (ev.detections || []).filter(d => usedIds.has(d.id)) : ev.detections;
+      for (const d of selectDebugLineDetections(lineDetections, perEventCap)) {
         features.push({
           type: "Feature",
           geometry: { type: "LineString", coordinates: [[e.lon, e.lat], [d.lon, d.lat]] },
