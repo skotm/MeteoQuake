@@ -2378,12 +2378,16 @@ export function MapCanvas({
           const confident = filterEstimatesByConfidence(gridEstimates, showLowConfidenceEstimatesRef.current, shownGridEstimateIdsRef.current);
           const gridDisplay = filterEstimatesNearEew(confident, eewsRef.current);
           lastGridEstimatesRef.current = gridDisplay;
+          // デバッグ表示などが推定値を読めるよう、通常方式と同じコールバックでも渡す
+          // (グリッド方式の間は通常方式の推定は動いていない)。
+          onEpicenterEstimateChangeRef.current?.(gridDisplay);
           updateEpicenterEstimateLabels(map, gridDisplay, gridLabelCacheRef);
           if (gridEpicenterSource) {
             gridEpicenterSource.setData({ type: "FeatureCollection", features: buildEpicenterEstimateFeatures(gridDisplay) });
           }
         } else {
           lastGridEstimatesRef.current = new Map();
+          onEpicenterEstimateChangeRef.current?.(new Map());
           updateEpicenterEstimateLabels(map, new Map(), gridLabelCacheRef);
           if (gridEpicenterSource) gridEpicenterSource.setData({ type: "FeatureCollection", features: [] });
         }
