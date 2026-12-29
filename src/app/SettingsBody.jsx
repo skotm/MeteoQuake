@@ -745,6 +745,7 @@ export function SettingsBody({
                   <option value={1}>1倍速</option>
                   <option value={2}>2倍速</option>
                   <option value={4}>4倍速</option>
+                  <option value={8}>8倍速</option>
                 </select>
               </div>
             </div>

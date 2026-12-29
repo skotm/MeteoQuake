@@ -499,7 +499,7 @@ export default function DebugPanel({ events, estimates, modeLabel, eewActive, se
                   {replayPlayer.isPlaying ? "一時停止" : "再生"}
                 </DebugButton>
                 <DebugButton ink={ink} text={text} onClick={() => replayPlayer.seek(Math.min(replayPlayer.frames.length - 1, replayPlayer.currentIndex + 1))}>+1コマ</DebugButton>
-                {[0.5, 1, 2, 4].map(sp => (
+                {[1, 2, 4, 8].map(sp => (
                   <DebugButton key={sp} ink={ink} text={text} active={replayPlayer.speed === sp} onClick={() => replayPlayer.setSpeed(sp)}>{sp}倍</DebugButton>
                 ))}
               </div>
