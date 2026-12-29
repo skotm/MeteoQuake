@@ -1049,7 +1049,9 @@ export function selectNearestDetections(detections, anchorPoints, anchor, opts) 
   for (const { d } of withDist) {
     if (selected.length >= MAX_STATIONS_FOR_ESTIMATION) break;
     if (selected.includes(d)) continue;
-    if (selected.some(s => haversineKm(s.lat, s.lon, d.lat, d.lon) < MIN_SELECTED_STATION_SPACING_KM)) continue;
+    // 最初の25点までは距離の制限なし。26点目以降だけ20km間引きを効かせる。
+    if (selected.length >= 25
+        && selected.some(s => haversineKm(s.lat, s.lon, d.lat, d.lon) < MIN_SELECTED_STATION_SPACING_KM)) continue;
     selected.push(d);
   }
   // 50点埋まっても解が未確定(一意性未確認)の場合の拡張: 選択済みの全点から

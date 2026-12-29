@@ -98,28 +98,28 @@ test("残差と候補点は推定震源付近で小さくなる", async () => {
 
 import { selectNearestDetections } from "../src/engines/epicenterEstimation.ts";
 
-test("使用観測点は選択済みから20km以内の点を除く", () => {
+test("25点までは距離制限なし、26点目以降は選択済みから20km以内の点を除く", () => {
   const mk = (id, lat, lon) => ({ id, lat, lon, detectedAt: 0 });
   const anchor = mk("a", 35.0, 139.0);
-  const dets = [
-    anchor,
-    mk("near", 35.05, 139.0), // anchorから約5.6km → 除外
-    mk("mid", 35.3, 139.0), // 約33km → 採用
-    mk("nearMid", 35.35, 139.0), // midから約5.6km → 除外
-    mk("far", 35.6, 139.0), // 採用
-    mk("far2", 35.9, 139.0),
-    mk("far3", 36.2, 139.0),
-  ];
+  const dets = [anchor];
+  // 近い点を24個足して25点埋める(制限なしで全部入る)
+  for (let i = 1; i < 25; i++) dets.push(mk(`near${i}`, 35.0 + i * 0.01, 139.0));
+  // 26点目以降: 選択済みの近く(約5km)は除外、遠くは採用
+  dets.push(mk("tooNear", 35.29, 139.0));
+  dets.push(mk("far", 35.8, 139.0));
   const selected = selectNearestDetections(dets, [{ lat: 35.0, lon: 139.0 }], anchor);
-  assert.deepEqual(selected.map(d => d.id), ["a", "mid", "far", "far2", "far3"]);
+  assert.equal(selected.length, 26);
+  assert.ok(selected.some(d => d.id === "near1"));
+  assert.ok(!selected.some(d => d.id === "tooNear"));
+  assert.ok(selected.some(d => d.id === "far"));
 });
 
-test("間引きで5点未満なら近い順に5点まで補う", () => {
+test("25点未満では近い点も全部使う", () => {
   const mk = (id, lat) => ({ id, lat, lon: 139.0, detectedAt: 0 });
   const anchor = mk("a", 35.0);
   const dets = [anchor, mk("b", 35.02), mk("c", 35.04), mk("d", 35.06), mk("e", 35.08), mk("f", 35.1), mk("g", 35.12)];
   const selected = selectNearestDetections(dets, [{ lat: 35.0, lon: 139.0 }], anchor);
-  assert.equal(selected.length, 5);
+  assert.equal(selected.length, 7);
   assert.equal(selected[0].id, "a");
 });
 
