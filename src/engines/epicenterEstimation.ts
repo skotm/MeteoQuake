@@ -1029,8 +1029,11 @@ function computeWeightedOriginTime(candidate, detections, detectionWeightById) {
 // 探索範囲の非対称拡張)対策(下記コメント参照)。anchor(最初に検知した
 // 観測点)は、発生時刻・重み計算の基準として使われているため、選ばれなかった
 // 場合でも必ず含める。
-function selectNearestDetections(detections, anchorPoints, anchor) {
-  if (detections.length <= MAX_STATIONS_FOR_ESTIMATION) return detections;
+// 選択済みの観測点からこの距離(km)以内にある観測点は、近すぎて情報が
+// 重なるため推定に使わない。
+const MIN_SELECTED_STATION_SPACING_KM = 20;
+
+export function selectNearestDetections(detections, anchorPoints, anchor) {
   const withDist = detections.map(d => {
     let minDist = Infinity;
     for (const p of anchorPoints) {
@@ -1040,8 +1043,24 @@ function selectNearestDetections(detections, anchorPoints, anchor) {
     return { d, dist: minDist };
   });
   withDist.sort((a, b) => a.dist - b.dist);
-  const selected = withDist.slice(0, MAX_STATIONS_FOR_ESTIMATION).map(x => x.d);
-  if (!selected.includes(anchor)) selected.push(anchor);
+  const selected = [];
+  // anchor(最初に検知した観測点)は基準点のため必ず最初に選ぶ。
+  if (anchor && detections.includes(anchor)) selected.push(anchor);
+  for (const { d } of withDist) {
+    if (selected.length >= MAX_STATIONS_FOR_ESTIMATION) break;
+    if (selected.includes(d)) continue;
+    if (selected.some(s => haversineKm(s.lat, s.lon, d.lat, d.lon) < MIN_SELECTED_STATION_SPACING_KM)) continue;
+    selected.push(d);
+  }
+  // 間引きで5点未満になる場合は、推定を安定させるため近い順に5点まで補う
+  // (検知点数自体が5点未満ならあるだけ使う)。
+  const minSelected = Math.min(5, detections.length);
+  if (selected.length < minSelected) {
+    for (const { d } of withDist) {
+      if (selected.length >= minSelected) break;
+      if (!selected.includes(d)) selected.push(d);
+    }
+  }
   return selected;
 }
 
