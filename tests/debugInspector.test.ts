@@ -95,3 +95,30 @@ test("残差と候補点は推定震源付近で小さくなる", async () => {
   const cand = computeDebugCandidates(ev, est, travel);
   assert.ok(cand.length > 0 && cand[0].rmsSec < 1.5);
 });
+
+import { selectNearestDetections } from "../src/engines/epicenterEstimation.ts";
+
+test("使用観測点は選択済みから20km以内の点を除く", () => {
+  const mk = (id, lat, lon) => ({ id, lat, lon, detectedAt: 0 });
+  const anchor = mk("a", 35.0, 139.0);
+  const dets = [
+    anchor,
+    mk("near", 35.05, 139.0), // anchorから約5.6km → 除外
+    mk("mid", 35.3, 139.0), // 約33km → 採用
+    mk("nearMid", 35.35, 139.0), // midから約5.6km → 除外
+    mk("far", 35.6, 139.0), // 採用
+    mk("far2", 35.9, 139.0),
+    mk("far3", 36.2, 139.0),
+  ];
+  const selected = selectNearestDetections(dets, [{ lat: 35.0, lon: 139.0 }], anchor);
+  assert.deepEqual(selected.map(d => d.id), ["a", "mid", "far", "far2", "far3"]);
+});
+
+test("間引きで5点未満なら近い順に5点まで補う", () => {
+  const mk = (id, lat) => ({ id, lat, lon: 139.0, detectedAt: 0 });
+  const anchor = mk("a", 35.0);
+  const dets = [anchor, mk("b", 35.02), mk("c", 35.04), mk("d", 35.06), mk("e", 35.08), mk("f", 35.1), mk("g", 35.12)];
+  const selected = selectNearestDetections(dets, [{ lat: 35.0, lon: 139.0 }], anchor);
+  assert.equal(selected.length, 5);
+  assert.equal(selected[0].id, "a");
+});
