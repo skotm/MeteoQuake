@@ -2310,6 +2310,7 @@ export function BottomDock({
             events={shakeEvents}
             estimates={epicenterEstimates}
             selectedId={debugSelectedId}
+            onSelect={onDebugSelect}
             tokens={tokens}
             replayPlayer={replayPlayer}
             left={isWide ? wideAnchorRect.right + wideBtnLeftExtra + 14 : 14}
