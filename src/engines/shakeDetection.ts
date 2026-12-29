@@ -509,6 +509,17 @@ export const DEFAULT_SHAKE_DETECTION_PARAMS = {
   mergeDistanceKm: 40,             // これより近い2つのイベントは統合する
   eventDurationBaseMs: 45_000,     // イベントの基本持続時間(ms)
   eventDurationPerLevelMs: 15_000, // レベルに応じて延びる持続時間(ms) x level
+  // 【二重所属・影イベント】本震の揺れが続く間、観測点は本震イベントに所属し続け、
+  // 余震の検知も本震へ吸収されて分離できない。作成からshadowParentMinAgeMs以上
+  // 経ったイベントの所属点が再び急上昇したら、その点を本震に残したまま、再上昇時刻を
+  // 検知時刻とする影イベントにも所属させる。影イベントは統合判定の対象外。
+  shadowParentMinAgeMs: 180_000,
+  shadowRiseThreshold: 0.3,      // 再上昇とみなす1tickの震度上昇
+  shadowClusterRadiusKm: 80,     // 既存の影イベントへ入れる中心からの距離
+  shadowClusterMaxAgeMs: 180_000,
+  // 表示だけの上限。内部ではイベントと観測点所属を保持し続ける(解放すると
+  // 全国同時検知状になって偽推定を生むため)。デバッグ表示も同じ一覧を使うので一緒に消える。
+  displayMaxAgeMs: 300_000,
 
   // 【対策: 離島・海域を挟んだイベント統合】観測点の空白地帯(海域・離島間)
   // を挟むと、同じ地震でもmergeDistanceKm(40km、本土の密な観測点網を想定)
@@ -1433,7 +1444,7 @@ function noteIntensityForRevision(d) {
   return true;
 }
 
-function addPointToEvent(event, point, level, now, params) {
+function addPointToEvent(event, point, level, now, params, opts = null) {
   // この呼び出しで、震源推定の入力(観測点・震度・S波到達)が変わったか。
   let changed = false;
   if (level > event.level) event.level = level;
@@ -1478,7 +1489,7 @@ function addPointToEvent(event, point, level, now, params) {
   // 観測点のピーク振幅」を見たい処理のため、以後の呼び出しでもより高い
   // 値が来ればlevel・intensity両方を更新するようにした。
   if (!event.detectionTimes.has(point.id)) {
-    const detectedAt = point.reactionStartAt ?? now;
+    const detectedAt = opts?.detectedAt ?? point.reactionStartAt ?? now;
     // 【対策: S-P時間差による深さ推定の補強】sWaveDetectedAtは、検知した
     // 瞬間にはまだ観測されていない(急上昇の基準をまだ満たしていない)ことが
     // 多いため、その場合はnullのまま記録しておき、下のelse節で後から
@@ -1506,7 +1517,7 @@ function addPointToEvent(event, point, level, now, params) {
   event.centerLon = (event.minLon + event.maxLon) / 2;
   event.updatedAt = now;
   event.expireAt = now + params.eventDurationBaseMs + event.level * params.eventDurationPerLevelMs;
-  point.eventId = event.id;
+  if (!opts?.keepEventId) point.eventId = event.id;
   // 2点以上揃った時点で即確定(孤立トリガーは呼び出し側で個別に確定させる)。
   // 「近傍2点がほぼ同時に急上昇した」こと自体が、旧実装のスコア閾値より
   // 強いノイズ耐性を持つため、多数の観測点が揃うのを待つ必要がない。
@@ -2236,7 +2247,12 @@ export class ShakeDetectionEngine {
     //    震度0未満でも孤立点)は、detectionRulesのアンサンブルで判定する
     //    (近傍の裏付けもルールに組み込まれているため、任意の1点との時間窓
     //    一致は見ない)。
+    const shadowCandidates = [];
     for (const point of points.values()) {
+      if (point.eventId != null && point.intensityDiff >= params.shadowRiseThreshold) {
+        const parent = this.events.get(point.eventId);
+        if (parent && !parent.shadow && now - parent.createdAt > params.shadowParentMinAgeMs) shadowCandidates.push(point);
+      }
       const isolated = point.nearPoints.length === 0;
 
       if (isolated) {
@@ -2345,6 +2361,36 @@ export class ShakeDetectionEngine {
       for (const nb of result.matchedNeighbors) {
         const nbLevel = intensityToShakeLevel(nb.latestIntensity, params.levelThresholds);
         addPointToEvent(targetEvent, nb, nbLevel, now, params);
+      }
+    }
+
+    // 4b) 影イベントへの二重所属。近傍の既存影イベントがあればそこへ、無ければ新規作成。
+    for (const point of shadowCandidates) {
+      let target = null;
+      for (const ev of this.events.values()) {
+        if (!ev.shadow || ev.centerLat == null) continue;
+        if (now - ev.createdAt > params.shadowClusterMaxAgeMs) continue;
+        if (ev.pointIds.has(point.id)) { target = ev; break; }
+        if (haversineKm(ev.centerLat, ev.centerLon, point.lat, point.lon) <= params.shadowClusterRadiusKm) { target = ev; break; }
+      }
+      if (!target) {
+        // 本震の尾では各地で単発の再上昇が起きるため、同tickに近傍でまとまって
+        // 再上昇したときだけ影イベントを作る。
+        let near = 0;
+        for (const q of shadowCandidates) if (haversineKm(q.lat, q.lon, point.lat, point.lon) <= params.shadowClusterRadiusKm) near++;
+        if (near < 6) continue;
+        target = createEvent(now, tick);
+        target.shadow = true;
+        target.parentEventId = point.eventId;
+        target.retractionCheckDone = true;
+        this.events.set(target.id, target);
+      }
+      if (!target.pointIds.has(point.id)) {
+        const level = intensityToShakeLevel(point.latestIntensity ?? -3, params.levelThresholds);
+        addPointToEvent(target, point, level, now, params, { keepEventId: true, detectedAt: now });
+        if (target.pointCount >= 2) target.confirmed = true;
+      } else {
+        target.expireAt = Math.max(target.expireAt, now + params.eventDurationBaseMs);
       }
     }
 
@@ -2471,6 +2517,7 @@ export class ShakeDetectionEngine {
         for (let j = i + 1; j < eventList.length; j++) {
           const b = eventList[j];
           if (!this.events.has(b.id) || b.centerLat == null) continue;
+          if (a.shadow || b.shadow) continue;
           if (canEventsMerge(a, b, params, this.externalEstimates)) {
             // 3つ以上のイベントが互いに統合できる場合は、より近いイベントへ統合する(同時期に遠く離れて起きた
             // 2つの地震の、どちらにも当てはまる遅れて検知された点が、大きい方へ吸われて、遠い方に付くのを防ぐ)。
@@ -2594,7 +2641,7 @@ export class ShakeDetectionEngine {
     // 他のフィールド(level/pointCount/centerLat/centerLon/confirmed等)の
     // 扱いはこれまでと変わらない。
     return [...this.events.values()]
-      .filter(e => e.centerLat != null)
+      .filter(e => e.centerLat != null && (!e.shadow || e.pointCount >= 15) && now - e.createdAt <= params.displayMaxAgeMs)
       .map(e => {
         const { detectionTimes, ...rest } = e;
         return {
