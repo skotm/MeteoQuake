@@ -178,7 +178,7 @@ export function DebugLinesOverlay({ events, estimates, map, selectedId }) {
 
 
 // フローティングが閉じている時、地図左端に項目と数値だけを一行ずつ出す。
-export function DebugEdgeList({ events, estimates, selectedId, tokens, replayPlayer = null, left = 14, top = null, compact = false }) {
+export function DebugEdgeList({ events, estimates, selectedId, onSelect = () => {}, tokens, replayPlayer = null, left = 14, top = null, compact = false }) {
   const { snapshot } = useDebugSnapshot(events, estimates, false);
   const selected = pickSelectedDebugEvent(snapshot.events, selectedId);
   const summary = selected ? summarizeDebugEvent(selected, snapshot.estimates.get(selected.id)) : null;
@@ -240,6 +240,19 @@ export function DebugEdgeList({ events, estimates, selectedId, tokens, replayPla
             : <>{label} <b style={{ color: label === "信頼度" ? confColor : text, fontSize: compact ? 12.5 : 15, fontWeight: 700 }}>{value}</b></>}
         </div>
       ))}
+      {snapshot.events.length > 1 && (() => {
+        const ordered = [...snapshot.events].sort((a, b) => (b.pointCount ?? 0) - (a.pointCount ?? 0));
+        const idx = Math.max(0, ordered.findIndex(e => e.id === selected.id));
+        const move = (d) => onSelect(ordered[(idx + d + ordered.length) % ordered.length].id);
+        const btn = { pointerEvents: "auto", background: "none", border: "none", padding: "6px 10px", fontSize: 20, fontWeight: 700, color: text, cursor: "pointer", textShadow: "inherit" };
+        return (
+          <div style={{ display: "flex", alignItems: "center", gap: 2, marginTop: 2 }}>
+            <button type="button" aria-label="前のイベント" style={btn} onClick={() => move(-1)}>‹</button>
+            <span style={{ fontSize: 13, fontWeight: 700, color: text }}>{idx + 1} / {ordered.length}</span>
+            <button type="button" aria-label="次のイベント" style={btn} onClick={() => move(1)}>›</button>
+          </div>
+        );
+      })()}
     </div>
   );
 }
