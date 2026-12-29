@@ -447,12 +447,12 @@ export const DEEP_SEARCH = {
   globalPass: true,
   globalMinPoints: 25,
   globalTriggerDepthKm: 60,    // 通常の結果の深さがこれ以上なら探索する
-  globalSpanDeg: 4,
+  globalSpanDeg: 6,
   globalCoarseStepDeg: 0.5,
   globalFineStepDeg: 0.1,
   globalCapSec: 4,             // 1点あたりの残差の上限(外れ値の影響を抑える)
   globalEarlyWeight: 4,        // 推定の発生時刻より「早い」検知(物理的にあり得ない側)の重み
-  globalBetterRatio: 0.7,
+  globalBetterRatio: 0.85,
 };
 // 【深さの弱い事前分布】実データ8件(2022福島沖・2024日向灘・2026熊本ほか)での検証で、
 // 到達時刻コストは真の震央位置でも深いほど単調に良くなり(検知時刻パターンの圧縮による
@@ -858,8 +858,15 @@ function applyMagnitudeKnee(magnitudeCandidates: number[], sumSqByCandidate: num
   return { magnitude: bestMagnitude, sumSq: bestSumSq };
 }
 
-// 気象庁は、震源距離が700km以上離れた観測点を、マグニチュードの計算に使わない。
-const MAGNITUDE_FIT_MAX_HYPO_KM = 700;
+// 気象庁は震源距離700km以上の観測点をM計算に使わないが、深発地震では
+// 震源距離700km以内の観測点がほぼ無く、当てはめ自体が成立しない。
+// 2026-10-25小笠原諸島西方沖M6.8・深さ507kmのリプレイで、1500kmまで
+// 広げるとMが真値付近まで上がることを確認したため上限を広げる。
+const MAGNITUDE_FIT_MAX_HYPO_KM = 1500;
+// 震度予測式の深さ項(0.0038×深さ)は深発で過大になり、深さ507kmでは
+// 観測震度に対してMを約1.5小さく当てはめてしまう(上記リプレイで確認)。
+// Mの当てはめでは深さ項だけ300kmで頭打ちにする(震源距離は実際の深さを使う)。
+const MAGNITUDE_FIT_DEPTH_TERM_CAP_KM = 300;
 // 【Mを決める手がかりになる観測点】大きい候補Mは、その断層の半分(+余裕)より遠く、かつ実際に揺れが届いた
 // 観測点が、これだけ無いと採用しない。断層の内側の観測点は、予測が飽和して、Mが決まらないため。
 // これがないと、巨大地震の初報(震源に近い観測点しか検知していない)で、いきなりM9台が出てしまう。
@@ -924,7 +931,7 @@ function fitMagnitudeWide(candidate, detections, magnitudeCandidates: number[]) 
       for (let i = 0; i < hypo.length; i++) if (reached[i] && hypo[i] > halfFaultKm + MAGNITUDE_FAR_MARGIN_KM) far++;
       if (far < MAGNITUDE_FAR_MIN_STATIONS) { sumSqByCandidate.push(Infinity); continue; }
     }
-    const peakIntensityAt = createPeakIntensityModel(m, candidate.depthKm);
+    const peakIntensityAt = createPeakIntensityModel(m, Math.min(candidate.depthKm, MAGNITUDE_FIT_DEPTH_TERM_CAP_KM));
     let sumSq = 0;
     for (let i = 0; i < observedList.length; i++) {
       const diff = peakIntensityAt(hypo[i]) - observedList[i];
@@ -973,7 +980,7 @@ function fitMagnitude(candidate, detections, detectionWeightById, magnitudeCandi
   const sumSqByCandidate: number[] = extended ? [] : (undefined as unknown as number[]);
   for (const m of magnitudeCandidates) {
     // マグニチュードと深さだけで決まる項は、観測点のループの外で1回だけ計算する(calcPeakIntensityと同じ結果)
-    const peakIntensityAt = createPeakIntensityModel(m, candidate.depthKm);
+    const peakIntensityAt = createPeakIntensityModel(m, Math.min(candidate.depthKm, MAGNITUDE_FIT_DEPTH_TERM_CAP_KM));
     let sumSq = 0;
     for (let i = 0; i < withObserved.length; i++) {
       const predicted = peakIntensityAt(distHypoByStation[i]);
@@ -1853,7 +1860,10 @@ function robustTimeCost(lat, lon, depthKm, dets, distKmByDet: Float64Array | nul
     const sq = dev * dev;
     sum += dev < 0 ? Math.min(DEEP_SEARCH.globalEarlyWeight * sq, DEEP_SEARCH.globalEarlyWeight * cap2) : Math.min(sq, cap2);
   }
-  return { cost: sum / n * deepPenaltyFactor(depthKm), origin };
+  // 深さの事前分布(deepPenaltyFactor)は掛けない。深さ500kmでは約13倍になり、
+  // 深発解がどれだけ時刻を説明できても採用されなくなってしまうため。
+  // 浅い解との比較は、採用側の改善率(globalBetterRatio)で担保する。
+  return { cost: sum / n, origin };
 }
 
 function globalTimeSearch(center, dets) {
@@ -1908,13 +1918,19 @@ export function estimateEpicenter(event, allStations: unknown[] | null = null, n
 function estimateGlobalPass(event, cur, allStations, now) {
   if (!DEEP_SEARCH.globalPass) return cur;
   const dets = event.detections;
-  if (dets.length < DEEP_SEARCH.globalMinPoints || cur.depthKm < DEEP_SEARCH.globalTriggerDepthKm) return cur;
+  if (dets.length < DEEP_SEARCH.globalMinPoints) return cur;
+  // 深発地震は通常推定が浅い解に張り付くため、深さだけを条件にすると
+  // 広域探索が始まらない。点数が多く、観測点が片側に偏り、時刻の合いが
+  // 悪い場合も「怪しい」として探索する。
+  const suspicious = cur.depthKm >= DEEP_SEARCH.globalTriggerDepthKm
+    || (dets.length >= 100 && (cur.azimuthalGapDeg ?? 0) >= 240 && (cur.timeRmsMs ?? 0) >= 2000);
+  if (!suspicious) return cur;
   const inRadius = dets.filter(d => haversineKm(cur.lat, cur.lon, d.lat, d.lon) <= 600);
   if (inRadius.length < DEEP_SEARCH.globalMinPoints) return cur;
   const set = selectSpreadDetections(inRadius, 80);
   const g = globalTimeSearch({ lat: cur.lat, lon: cur.lon }, set);
   const base = robustTimeCost(cur.lat, cur.lon, cur.depthKm, set);
-  if (!g || !(g.cost * deepPenaltyFactor(g.depthKm) < base.cost * deepPenaltyFactor(cur.depthKm) * DEEP_SEARCH.globalBetterRatio)) return cur;
+  if (!g || !(g.cost < base.cost * DEEP_SEARCH.globalBetterRatio)) return cur;
   // Mは、位置・深さが変わるので求め直す(通常パスと同じ重み・観測点)。
   let first = dets[0];
   for (const d of dets) if (d.detectedAt < first.detectedAt) first = d;
