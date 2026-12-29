@@ -1040,7 +1040,7 @@ function computeWeightedOriginTime(candidate, detections, detectionWeightById) {
 // 重なるため推定に使わない。
 const MIN_SELECTED_STATION_SPACING_KM = 20;
 
-export function selectNearestDetections(detections, anchorPoints, anchor, opts) {
+export function selectNearestDetections(detections, anchorPoints, anchor) {
   const withDist = detections.map(d => {
     let minDist = Infinity;
     for (const p of anchorPoints) {
@@ -1060,16 +1060,6 @@ export function selectNearestDetections(detections, anchorPoints, anchor, opts) 
     if (selected.length >= 25
         && selected.some(s => haversineKm(s.lat, s.lon, d.lat, d.lon) < MIN_SELECTED_STATION_SPACING_KM)) continue;
     selected.push(d);
-  }
-  // 50点埋まっても解が未確定(一意性未確認)の場合の拡張: 選択済みの全点から
-  // 70km以上離れた点に限り、75点まで追加を許す。
-  if (opts?.expandForUnconfirmed && selected.length >= MAX_STATIONS_FOR_ESTIMATION) {
-    for (const { d } of withDist) {
-      if (selected.length >= 75) break;
-      if (selected.includes(d)) continue;
-      if (selected.some(s => haversineKm(s.lat, s.lon, d.lat, d.lon) < 70)) continue;
-      selected.push(d);
-    }
   }
   // 間引きで5点未満になる場合は、推定を安定させるため近い順に5点まで補う
   // (検知点数自体が5点未満ならあるだけ使う)。
@@ -1418,8 +1408,7 @@ function estimateEpicenterCore(event, allStations, now, opts) {
   if (outwardBearingDeg != null) {
     detectionSelectionAnchors.push(destinationPoint(gridCenterLat, gridCenterLon, outwardBearingDeg, EXTENDED_GRID_SEARCH_RADIUS_DEG));
   }
-  const estimationDetections = opts?.selectionOverride
-    ?? selectNearestDetections(detections, detectionSelectionAnchors, first);
+  const estimationDetections = selectNearestDetections(detections, detectionSelectionAnchors, first);
   const extraRadiusKm = (effectiveSearchRadiusDeg - GRID_SEARCH_RADIUS_DEG) * 111; // 緯度1度≒111km換算
   const nearbyUndetectedStations = collectNearbyUndetectedStations(event, allStations, detections, gridCenterLat, gridCenterLon, extraRadiusKm);
 
@@ -1585,16 +1574,9 @@ function estimateEpicenterCore(event, allStations, now, opts) {
   // より細かい候補(FINAL_MAGNITUDE_CANDIDATES)でフィットし直す。1回しか
   // 呼ばないため、探索コストは気にしなくてよい。観測点数が少なすぎる
   // (MIN_POINTS_FOR_AMPLITUDE_CHECK未満)場合はnullになる。
-  // 50点埋まっても未確定なら、選択済みから70km以上離れた点を75点まで足して
-  // もう一度だけ推定し直す(追加できる点が無ければそのまま返す)。
-  if (!opts?.selectionOverride && !uniquenessConfirmed
-      && estimationDetections.length >= MAX_STATIONS_FOR_ESTIMATION) {
-    const expanded = selectNearestDetections(
-      detections, detectionSelectionAnchors, first, { expandForUnconfirmed: true });
-    if (expanded.length > estimationDetections.length) {
-      return estimateEpicenterCore(event, allStations, now, { ...opts, selectionOverride: expanded });
-    }
-  }
+  // 【撤回】50点埋まっても未確定なら70km以上離れた点を75点まで足す拡張は、
+  // 沖合巨大地震(東北M9.0・十勝沖M8.0)で遠い内陸点が震央を陸側へ引く
+  // 回帰が実データで確認されたため撤回した(2026-12-29)。
 
   const magnitudeFit = fitMagnitudeFinal(best, detections, estimationDetections, detectionWeightById);
 
