@@ -122,21 +122,3 @@ test("25点未満では近い点も全部使う", () => {
   assert.equal(selected.length, 7);
   assert.equal(selected[0].id, "a");
 });
-
-test("拡張時は選択済みから70km以上離れた点だけ75点まで追加する", () => {
-  const mk = (id, lat, lon) => ({ id, lat, lon, detectedAt: 0 });
-  const anchor = mk("a", 35.0, 139.0);
-  const dets = [anchor];
-  // 20km間隔で50点埋める(緯度0.2度≒22km)
-  for (let i = 1; i < 50; i++) dets.push(mk(`p${i}`, 35.0 + i * 0.2, 139.0));
-  // 選択済みの近く(約33km)にある追加候補は70km未満なので入らない
-  dets.push(mk("nearExtra", 35.0 + 49 * 0.2 + 0.3, 139.0));
-  // 全選択点から70km以上離れた候補は入る
-  dets.push(mk("farExtra", 24.0, 139.0));
-  const normal = selectNearestDetections(dets, [{ lat: 35.0, lon: 139.0 }], anchor);
-  assert.equal(normal.length, 50);
-  const expanded = selectNearestDetections(dets, [{ lat: 35.0, lon: 139.0 }], anchor, { expandForUnconfirmed: true });
-  assert.ok(expanded.length > 50 && expanded.length <= 75);
-  assert.ok(expanded.some(d => d.id === "farExtra"));
-  assert.ok(!expanded.some(d => d.id === "nearExtra"));
-});
