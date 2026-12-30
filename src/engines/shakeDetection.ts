@@ -2640,10 +2640,15 @@ export class ShakeDetectionEngine {
     // 既存の呼び出し側(App.jsx等)には影響しない追加フィールドなので、
     // 他のフィールド(level/pointCount/centerLat/centerLon/confirmed等)の
     // 扱いはこれまでと変わらない。
-    return [...this.events.values()]
-      .filter(e => e.centerLat != null && (!e.shadow || e.pointCount >= 15) && now - e.createdAt <= params.displayMaxAgeMs)
-      // 表示は最大3件まで。コーダで割れた小さい誤検出で画面が埋まるのを防ぐ。
-      // 内部のイベント・観測点所属はそのまま残す。最大震度の大きい順に残す。
+    const displayCandidates = [...this.events.values()]
+      .filter(e => e.centerLat != null && (!e.shadow || e.pointCount >= 15) && now - e.createdAt <= params.displayMaxAgeMs);
+    // 最大のイベントに比べて検知件数が明らかに少ないものは表示しない
+    // (コーダで割れた誤検出対策)。影イベントは余震分離のため対象外。
+    // 内部のイベント・観測点所属はそのまま残し、件数が増えれば再表示される。
+    const maxPointCount = displayCandidates.reduce((m, e) => Math.max(m, e.pointCount), 0);
+    return displayCandidates
+      .filter(e => e.shadow || e.pointCount >= Math.max(10, maxPointCount * 0.05))
+      // 表示は最大3件まで。最大震度の大きい順に残す。
       .sort((a, b) => (b.peakIntensity ?? -3) - (a.peakIntensity ?? -3))
       .slice(0, 3)
       .map(e => {
