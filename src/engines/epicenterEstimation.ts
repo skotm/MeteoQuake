@@ -544,6 +544,10 @@ const CONVERGENCE_STABLE_MS = 5000; // この時間、推定位置が動かな�
 // 震度は毎tick変わり続けるため、間引かないと重い推定が毎tick走ってしまう。
 // 実データのリプレイ(2025-12-08 青森県東方沖M7.5)で、2秒だと再計算が従来比+22%、5秒だと+6%だった。
 const REVISION_RECOMPUTE_MIN_INTERVAL_MS = 5000;
+// 推定材料の期限。イベント作成からこの時間を超えて検知された観測点は推定に入れない。
+// 前震イベントが本震の観測点を吸収して推定が膨らむのを防ぐ(2022福島県沖で確認)。
+// 表示・検知側の点数は変えず、推定入力だけを絞る。
+const ESTIMATION_MATERIAL_WINDOW_MS = 90_000;
 const CONVERGENCE_POSITION_TOLERANCE_KM = 10; // この距離未満の移動は「動いていない」とみなす
 // 【対策: 深さの推定誤差がとても大きい問題】以前はここが緯度経度のみを
 // 追跡しており、深さが毎tick大きく(例: 0km↔110km)揺れ動いていても、
@@ -1676,7 +1680,12 @@ export class EpicenterEstimator {
     const activeIds = new Set();
     const results = new Map();
 
-    for (const event of events) {
+    for (const rawEvent of events) {
+      // 推定材料の期限を過ぎた検知は推定に入れない(表示用の点数はそのまま)。
+      const event = rawEvent.createdAt != null && Array.isArray(rawEvent.detections)
+        ? { ...rawEvent, detections: rawEvent.detections.filter(d => (d.detectedAt ?? 0) <= rawEvent.createdAt + ESTIMATION_MATERIAL_WINDOW_MS), pointCount: undefined }
+        : rawEvent;
+      if (event !== rawEvent) event.pointCount = event.detections.length;
       activeIds.add(event.id);
       let entry = this.cache.get(event.id);
 

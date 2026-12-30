@@ -513,7 +513,7 @@ export const DEFAULT_SHAKE_DETECTION_PARAMS = {
   // 余震の検知も本震へ吸収されて分離できない。作成からshadowParentMinAgeMs以上
   // 経ったイベントの所属点が再び急上昇したら、その点を本震に残したまま、再上昇時刻を
   // 検知時刻とする影イベントにも所属させる。影イベントは統合判定の対象外。
-  shadowParentMinAgeMs: 180_000,
+  shadowParentMinAgeMs: 60_000,
   shadowRiseThreshold: 0.3,      // 再上昇とみなす1tickの震度上昇
   shadowClusterRadiusKm: 80,     // 既存の影イベントへ入れる中心からの距離
   shadowClusterMaxAgeMs: 180_000,
