@@ -261,8 +261,13 @@ export class AnalysisPipeline {
     // 影イベントの誤検出を推定結果で絞る。親と近くて親よりMが大きい影、
     // M上限張り付きで一意性未確定の影は表示しない(内部イベントは残る)。
     if (estimates && shakeEvents.length > 1) {
+      const maxConf = Math.max(...shakeEvents.map((e: any) => estimates.get(e.id)?.confidence ?? 0));
       shakeEvents = shakeEvents.filter((e: any) => {
-        if (!e.shadow) return true;
+        if (!e.shadow) {
+          const est: any = estimates.get(e.id);
+          if (est && maxConf >= 0.8 && (est.confidence ?? 1) < 0.5) return false;
+          return true;
+        }
         const est: any = estimates.get(e.id);
         if (!est) return true;
         if (est.magnitudeBound === "high" && !est.uniquenessConfirmed) return false;
