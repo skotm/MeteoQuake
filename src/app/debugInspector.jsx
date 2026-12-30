@@ -92,19 +92,6 @@ export function DebugLinesOverlay({ events, estimates, map, selectedId }) {
             filter: ["==", ["get", "kind"], "line"],
             paint: { "line-color": "#ffffff", "line-opacity": 0.75, "line-width": 1.1 },
           }, beforeId);
-          // 使用観測点のふちを重みで色分けする(青=小さい、黄=中、赤=大きい)。
-          map.addLayer({
-            id: "debug-weights", type: "circle", source: "debug-lines",
-            filter: ["==", ["get", "kind"], "weight"],
-            paint: {
-              "circle-radius": 7, "circle-color": "rgba(0,0,0,0)",
-              "circle-stroke-color": [
-                "interpolate", ["linear"], ["get", "weight"],
-                0, "#3B82F6", 0.25, "#22C55E", 0.6, "#FACC15", 1, "#EF4444",
-              ],
-              "circle-stroke-width": 2,
-            },
-          }, beforeId);
           map.addLayer({
             id: "debug-candidates", type: "circle", source: "debug-lines",
             filter: ["==", ["get", "kind"], "candidate"],
@@ -122,7 +109,7 @@ export function DebugLinesOverlay({ events, estimates, map, selectedId }) {
     return () => {
       clearInterval(timer);
       try {
-        for (const id of ["debug-candidates", "debug-weights", "debug-lines-main", "debug-lines-under"]) {
+        for (const id of ["debug-candidates", "debug-lines-main", "debug-lines-under"]) {
           if (map.getLayer(id)) map.removeLayer(id);
         }
         if (map.getSource("debug-lines")) map.removeSource("debug-lines");
@@ -151,14 +138,6 @@ export function DebugLinesOverlay({ events, estimates, map, selectedId }) {
           geometry: { type: "LineString", coordinates: [[e.lon, e.lat], [d.lon, d.lat]] },
           properties: { kind: "line" },
         });
-        const w = e.estimationDetectionWeights?.[d.id];
-        if (w != null) {
-          features.push({
-            type: "Feature",
-            geometry: { type: "Point", coordinates: [d.lon, d.lat] },
-            properties: { kind: "weight", weight: Math.max(0, Math.min(1, w)) },
-          });
-        }
       }
     }
     if (selected && est && est.lat != null) {
