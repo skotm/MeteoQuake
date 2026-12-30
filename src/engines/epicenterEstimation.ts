@@ -1681,13 +1681,19 @@ export class EpicenterEstimator {
     const results = new Map();
 
     for (const rawEvent of events) {
+      let entry = this.cache.get(rawEvent.id);
+      // 深発地震は遠方の検知が遅れて届くため、現在の推定深さに応じて
+      // 材料期限を延ばす(深さ150km以上は300秒、70km以上は180秒)。
+      const estDepthKm = entry?.rawResult?.depthKm ?? 0;
+      const materialWindowMs = estDepthKm >= 150 ? 300_000
+        : estDepthKm >= 70 ? 180_000
+        : ESTIMATION_MATERIAL_WINDOW_MS;
       // 推定材料の期限を過ぎた検知は推定に入れない(表示用の点数はそのまま)。
       const event = rawEvent.createdAt != null && Array.isArray(rawEvent.detections)
-        ? { ...rawEvent, detections: rawEvent.detections.filter(d => (d.detectedAt ?? 0) <= rawEvent.createdAt + ESTIMATION_MATERIAL_WINDOW_MS), pointCount: undefined }
+        ? { ...rawEvent, detections: rawEvent.detections.filter(d => (d.detectedAt ?? 0) <= rawEvent.createdAt + materialWindowMs), pointCount: undefined }
         : rawEvent;
       if (event !== rawEvent) event.pointCount = event.detections.length;
       activeIds.add(event.id);
-      let entry = this.cache.get(event.id);
 
       // 再計算が必要かどうか。
       // - 観測点数が変わった: 従来どおり、毎回再計算する。
@@ -1695,8 +1701,14 @@ export class EpicenterEstimator {
       //   更新された): 前回の再計算からREVISION_RECOMPUTE_MIN_INTERVAL_MS以上経っていれば再計算する
       //   (間引き中は前回の結果を使い、revisionの差は次の機会まで持ち越す)。
       // - revisionを持たないイベント(グリッド方式の検知): 従来どおり観測点数だけで判定する。
-      const countChanged = !entry || entry.pointCount !== event.pointCount;
-      const revisionDue = !!entry && entry.revision !== event.revision
+      // 材料期限を過ぎたら、その時点の推定を最終結果として固定する。
+      // 期限後も既存観測点の震度は更新され続け、後続の地震の揺れで
+      // Mが膨らむため(前震イベントが本震の揺れでM7.8まで上がった実例)。
+      const pastMaterialDeadline = rawEvent.createdAt != null
+        && now > rawEvent.createdAt + materialWindowMs;
+      const frozen = pastMaterialDeadline && !!entry?.rawResult;
+      const countChanged = !frozen && (!entry || entry.pointCount !== event.pointCount);
+      const revisionDue = !frozen && !!entry && entry.revision !== event.revision
         && (now - entry.computedAt >= REVISION_RECOMPUTE_MIN_INTERVAL_MS || now < entry.computedAt);
       // rawResult: 当てはめの結果そのまま(上昇速度の制限をかける前)。キャッシュには、これを残す。
       let rawResult;
