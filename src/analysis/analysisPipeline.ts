@@ -282,6 +282,10 @@ export class AnalysisPipeline {
       });
     }
 
+    if (estimates) {
+      const shown = new Set(shakeEvents.map((e: any) => e.id));
+      estimates = new Map([...estimates].filter(([id]) => shown.has(id)));
+    }
     return { didReset, shakeEvents, estimates, grid, gridJustDisabled };
   }
 }
