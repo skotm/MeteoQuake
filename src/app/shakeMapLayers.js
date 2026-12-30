@@ -73,8 +73,8 @@ export function buildEpicenterEstimateFeatures(estimates) {
    サイズのcanvasを1枚だけ持ち、内容が変わったらupdateImageで差し替える」
    方式にして、登録数をイベント数(通常は数件)の範囲に収める。
    ───────────────────────────────────────────────────── */
-const EPICENTER_LABEL_CANVAS_WIDTH = 240;
-const EPICENTER_LABEL_CANVAS_HEIGHT = 76;
+const EPICENTER_LABEL_CANVAS_WIDTH = 230;
+const EPICENTER_LABEL_CANVAS_HEIGHT = 84;
 // icon-imageは1つのbitmap内での座標(ピクセル)基準で解像度非依存に描画
 // したいため、実際の表示解像度より高い倍率で焼いておく(文字がぼやけない
 // ように)。station iconのSTATION_ICON_BASE_RADIUS同様の考え方。
@@ -83,9 +83,9 @@ export const EPICENTER_LABEL_CANVAS_SCALE = 2;
 // depthKm・magnitudeから表示テキスト(2行)を組み立てる。呼び出し側の
 // drawEpicenterLabelCanvas・updateEpicenterEstimateLabelsの両方から、
 // 同じ内容かどうかの比較にも使う。
-export function buildEpicenterLabelText(depthKm, magnitude) {
-  const line1 = `推定深さ: ${depthKm}km`;
-  const line2 = magnitude != null ? `M: ${magnitude.toFixed(1)}` : "M: --";
+export function buildEpicenterLabelText(depthKm, magnitude, placeName = null) {
+  const line1 = placeName ?? "";
+  const line2 = magnitude != null ? `M${magnitude.toFixed(1)} · 深さ${depthKm}km程度` : `M-- · 深さ${depthKm}km程度`;
   return `${line1}\n${line2}`;
 }
 
@@ -132,7 +132,7 @@ function drawDoubleChevron(ctx, x, y, height, direction, color) {
 
 // confidence: 信頼度(0.00〜1.00)。あれば、2行目のM(推定マグニチュード)の右に小さく
 // 添える(要件: 推定Mと同じ行の、Mの右に小さく表示)。
-export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, magnitudeBound = null) {
+export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, magnitudeBound = null, placeName = null) {
   const w = EPICENTER_LABEL_CANVAS_WIDTH * EPICENTER_LABEL_CANVAS_SCALE;
   const h = EPICENTER_LABEL_CANVAS_HEIGHT * EPICENTER_LABEL_CANVAS_SCALE;
   const canvas = document.createElement("canvas");
@@ -140,71 +140,63 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   canvas.height = h;
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, w, h);
-
-  const FONT_STACK = FONT_SANS; // 同梱フォント(app/fonts.js)
-  const fontSize = 20 * EPICENTER_LABEL_CANVAS_SCALE;
-  const lineHeight = fontSize * 1.35;
-  const paddingX = 12 * EPICENTER_LABEL_CANVAS_SCALE;
-  const paddingY = 8 * EPICENTER_LABEL_CANVAS_SCALE;
-
-  const [line1, line2] = buildEpicenterLabelText(depthKm, magnitude).split("\n");
-  // Mが範囲の端に張り付いているときは、Mの値の右に、矢印を描く
+  const S = EPICENTER_LABEL_CANVAS_SCALE;
+  const [line1, line2] = buildEpicenterLabelText(depthKm, magnitude, placeName).split("\n");
+  const placeFontSize = 13 * S;
+  const fontSize = 17 * S;
+  const paddingX = 10 * S;
+  const paddingY = 5 * S;
   const arrowDirection = magnitude != null ? magnitudeArrowDirection(magnitudeBound) : null;
-  const arrowHeight = fontSize * 0.95;
+  const arrowHeight = fontSize * 0.9;
   const arrowWidth = arrowHeight * DOUBLE_CHEVRON_ASPECT;
-  const arrowGap = 6 * EPICENTER_LABEL_CANVAS_SCALE;
+  const arrowGap = 5 * S;
   const arrowBlock = arrowDirection ? arrowGap + arrowWidth : 0;
-
-  ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
-  const line1Width = ctx.measureText(line1).width;
+  ctx.font = `600 ${placeFontSize}px ${FONT_SANS}`;
+  const line1Width = line1 ? ctx.measureText(line1).width : 0;
+  ctx.font = `700 ${fontSize}px ${FONT_SANS}`;
   const line2Width = ctx.measureText(line2).width;
-  // 信頼度は、Mより小さい文字で、Mの右に少し間を空けて置く
-  const confidenceText = confidence != null ? `信頼度 ${confidence.toFixed(2)}` : null;
-  const smallFontSize = 14 * EPICENTER_LABEL_CANVAS_SCALE;
-  const smallGap = 8 * EPICENTER_LABEL_CANVAS_SCALE;
-  let smallWidth = 0;
-  if (confidenceText) {
-    ctx.font = `600 ${smallFontSize}px ${FONT_STACK}`;
-    smallWidth = smallGap + ctx.measureText(confidenceText).width;
-    ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
-  }
-  const textWidth = Math.max(line1Width, line2Width + arrowBlock + smallWidth);
-  const boxWidth = Math.min(w, textWidth + paddingX * 2);
-  const boxHeight = lineHeight * 2 + paddingY * 2;
-
-  // 半透明の角丸背景(地図上の他の情報と重なっても文字が読めるように)。
-  const radius = 8 * EPICENTER_LABEL_CANVAS_SCALE;
-  ctx.beginPath();
-  ctx.moveTo(radius, 0);
-  ctx.arcTo(boxWidth, 0, boxWidth, boxHeight, radius);
-  ctx.arcTo(boxWidth, boxHeight, 0, boxHeight, radius);
-  ctx.arcTo(0, boxHeight, 0, 0, radius);
-  ctx.arcTo(0, 0, boxWidth, 0, radius);
-  ctx.closePath();
-  ctx.fillStyle = "rgba(17,17,17,0.62)";
-  ctx.fill();
-
+  const textWidth = Math.max(line1Width, line2Width + arrowBlock);
+  const gaugeWidth = Math.min(w - paddingX * 2, Math.max(textWidth, 120 * S));
+  // 黒い塗りつぶしは置かず、文字の影だけで読めるようにする(A2a案)。
   ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
+  ctx.textBaseline = "top";
+  ctx.shadowColor = "rgba(30,38,48,0.9)";
+  ctx.shadowBlur = 4 * S;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 1 * S;
+  let y = paddingY;
+  if (line1) {
+    ctx.font = `600 ${placeFontSize}px ${FONT_SANS}`;
+    ctx.fillStyle = "rgba(255,255,255,0.88)";
+    ctx.fillText(line1, paddingX, y);
+    y += placeFontSize * 1.25;
+  }
+  ctx.font = `700 ${fontSize}px ${FONT_SANS}`;
   ctx.fillStyle = "#FFFFFF";
-  ctx.fillText(line1, paddingX, paddingY + lineHeight / 2);
-  ctx.fillText(line2, paddingX, paddingY + lineHeight * 1.5);
+  ctx.fillText(line2, paddingX, y);
   if (arrowDirection) {
-    drawDoubleChevron(ctx, paddingX + line2Width + arrowGap, paddingY + lineHeight * 1.5 - arrowHeight / 2, arrowHeight, arrowDirection, "#FFFFFF");
+    drawDoubleChevron(ctx, paddingX + line2Width + arrowGap, y + (fontSize - arrowHeight) / 2, arrowHeight, arrowDirection, "#FFFFFF");
   }
-  if (confidenceText) {
-    ctx.font = `600 ${smallFontSize}px ${FONT_STACK}`;
-    ctx.fillStyle = "rgba(255,255,255,0.72)";
-    ctx.fillText(confidenceText, paddingX + line2Width + arrowBlock + smallGap, paddingY + lineHeight * 1.5);
+  y += fontSize * 1.3 + 5 * S; // ゲージは文字に被らないよう間を空ける
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  if (confidence != null) {
+    const gaugeH = 4 * S;
+    const r = gaugeH / 2;
+    ctx.beginPath(); ctx.roundRect(paddingX, y, gaugeWidth, gaugeH, r);
+    ctx.fillStyle = "rgba(30,38,48,0.45)"; ctx.fill();
+    const filled = Math.max(gaugeH, gaugeWidth * Math.min(1, Math.max(0, confidence)));
+    ctx.beginPath(); ctx.roundRect(paddingX, y, filled, gaugeH, r);
+    ctx.fillStyle = confidence >= 0.7 ? "#34C759" : confidence >= 0.4 ? "#FF9500" : "#FF3B30";
+    ctx.fill();
   }
-
   return ctx.getImageData(0, 0, w, h);
 }
 
 // map: MapLibreのMapインスタンス。cacheRef: { current: Map<eventId, text> }
 // (前回登録した内容を覚えておき、変化していなければupdateImageを呼ばずに
 // スキップするための単純なキャッシュ)。
-export function updateEpicenterEstimateLabels(map, estimates, cacheRef) {
+export function updateEpicenterEstimateLabels(map, estimates, cacheRef, placeNameFor = null) {
   if (!cacheRef.current) cacheRef.current = new Map();
   const cache = cacheRef.current;
   const activeIds = new Set();
@@ -214,10 +206,11 @@ export function updateEpicenterEstimateLabels(map, estimates, cacheRef) {
     activeIds.add(eventId);
     const imageId = `epicenter-label-${eventId}`;
     // 信頼度も内容の一部(変わったらラベルを描き直す)
-    const text = `${buildEpicenterLabelText(Math.round(est.depthKm), est.magnitude)}|${est.confidence ?? ""}|${est.magnitudeBound ?? ""}`;
+    const placeName = placeNameFor ? placeNameFor(est) : null;
+    const text = `${buildEpicenterLabelText(Math.round(est.depthKm), est.magnitude, placeName)}|${est.confidence != null ? est.confidence.toFixed(2) : ""}|${est.magnitudeBound ?? ""}`;
     if (cache.get(eventId) === text) continue; // 内容が変わっていなければ何もしない
 
-    const imageData = drawEpicenterLabelCanvas(Math.round(est.depthKm), est.magnitude, est.confidence ?? null, est.magnitudeBound ?? null);
+    const imageData = drawEpicenterLabelCanvas(Math.round(est.depthKm), est.magnitude, est.confidence ?? null, est.magnitudeBound ?? null, placeName);
     if (map.hasImage(imageId)) {
       map.updateImage(imageId, imageData);
     } else {

@@ -2323,7 +2323,7 @@ export function MapCanvas({
         // 登録してもそのシンボルを自動的には拾い直さないことがある。画像の
         // 登録(updateEpicenterEstimateLabels)を先に済ませてから、それを
         // 参照するsetDataを呼ぶ順序に変更した。
-        updateEpicenterEstimateLabels(map, displayEstimates, epicenterLabelCacheRef);
+        updateEpicenterEstimateLabels(map, displayEstimates, epicenterLabelCacheRef, (est) => epicenterNamesGeoDataRef.current ? findEpicenterNameByPoint(epicenterNamesGeoDataRef.current, est.lat, est.lon) : null);
         const epicenterSource = map.getSource("epicenter-estimates");
         if (epicenterSource) {
           epicenterSource.setData({
@@ -2381,7 +2381,7 @@ export function MapCanvas({
           // デバッグ表示などが推定値を読めるよう、通常方式と同じコールバックでも渡す
           // (グリッド方式の間は通常方式の推定は動いていない)。
           onEpicenterEstimateChangeRef.current?.(gridDisplay);
-          updateEpicenterEstimateLabels(map, gridDisplay, gridLabelCacheRef);
+          updateEpicenterEstimateLabels(map, gridDisplay, gridLabelCacheRef, (est) => epicenterNamesGeoDataRef.current ? findEpicenterNameByPoint(epicenterNamesGeoDataRef.current, est.lat, est.lon) : null);
           if (gridEpicenterSource) {
             gridEpicenterSource.setData({ type: "FeatureCollection", features: buildEpicenterEstimateFeatures(gridDisplay) });
           }
