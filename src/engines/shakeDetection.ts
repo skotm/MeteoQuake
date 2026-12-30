@@ -2251,7 +2251,11 @@ export class ShakeDetectionEngine {
     for (const point of points.values()) {
       if (point.eventId != null && point.intensityDiff >= params.shadowRiseThreshold) {
         const parent = this.events.get(point.eventId);
-        if (parent && !parent.shadow && now - parent.createdAt > params.shadowParentMinAgeMs) shadowCandidates.push(point);
+        // 深発地震(推定深さ150km以上)はS波で全国の観測点が一斉に再上昇し、
+        // 影が誤検出になる(2015年小笠原M8.1で確認)。深発の余震分離は
+        // ほぼ不要なため、親が深発と推定されている間は影を作らない。
+        const parentDepthKm = this.externalEstimates?.get(point.eventId)?.depthKm ?? 0;
+        if (parent && !parent.shadow && parentDepthKm < 150 && now - parent.createdAt > params.shadowParentMinAgeMs) shadowCandidates.push(point);
       }
       const isolated = point.nearPoints.length === 0;
 
