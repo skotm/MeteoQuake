@@ -46,6 +46,7 @@ export const STATION_ICON_KEYS = ["0", "1", "2", "3", "4", "5", "5-", "5u", "5+"
 // 気象庁も速報として最優先で扱う情報のため、震度の大小比較上は一番大きい
 // 場所(最後尾)に置き、「各地の震度」一覧で一番上に来るようにしている。
 export const INTENSITY_ORDER = ["0","1","2","3","4","5","5-","5+","6","6-","6+","7","5u"];
+export const WEIGHT_BORDER_COLORS = ["#3B82F6", "#22C55E", "#FACC15", "#EF4444"];
 export const STATION_ICON_BASE_RADIUS = 32; // bitmap側の半径(px)。icon-sizeで実際の大きさへスケールする。
 
 // withText=falseの場合は数字を描かない(低ズームで円が小さいときに文字が潰れるのを避けるため)。
@@ -107,6 +108,16 @@ export function registerStationIcons(map, scheme) {
     const numId = `station-icon-${key}-num`;
     if (map.hasImage(dotId)) map.updateImage(dotId, dotImg); else map.addImage(dotId, dotImg);
     if (map.hasImage(numId)) map.updateImage(numId, numImg); else map.addImage(numId, numImg);
+    // デバッグ用: 白ぶちを推定の重みで色分けした版(青・緑・黄・赤の4段階)。
+    // 別マークを重ねず、縁そのものの色を変えるため。
+    WEIGHT_BORDER_COLORS.forEach((color, band) => {
+      const dId = `station-icon-${key}-dot-w${band}`;
+      const nId = `station-icon-${key}-num-w${band}`;
+      const dImg = buildStationIconCanvas(style.bg, style.fg, label, false, color);
+      const nImg = buildStationIconCanvas(style.bg, style.fg, label, true, color);
+      if (map.hasImage(dId)) map.updateImage(dId, dImg); else map.addImage(dId, dImg);
+      if (map.hasImage(nId)) map.updateImage(nId, nImg); else map.addImage(nId, nImg);
+    });
   });
 }
 

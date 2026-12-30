@@ -3699,6 +3699,7 @@ export default function App() {
 
         {/* ── Layer 1: 地図（Liquid Glassが透かす背景） ── */}
         <MapCanvas
+          debugWeightBorderEnabled={experimentalFeaturesEnabled && debugInspectorEnabled}
           onReady={setMap}
           currentLocationPoint={currentLocationPoint}
           nowcastVisible={activeNav === "weather" && !!nowcastFrame}

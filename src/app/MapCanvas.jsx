@@ -97,6 +97,7 @@ function measureChipText(text, font) {
 }
 
 export function MapCanvas({
+  debugWeightBorderEnabled = false,
   onReady, stationPoints, stationFocusRequest, maxZoom = 9, hypocenters, isWide,
   // 観測点の表示モード: "intensity"(震度アイコン) | "instrumental"(計測震度) | "pga"(最大加速度)
   stationPointMode = "intensity",
@@ -1285,7 +1286,14 @@ export function MapCanvas({
               // 見た目の破綻が起きない。isDetectedはGeoJSON生成側
               // (useEffect)でfeatureごとに付与している。
               "circle-stroke-width": ["case", ["get", "isDetected"], 2.5, 0.5],
-              "circle-stroke-color": ["case", ["get", "isDetected"], "#111111", "rgba(255,255,255,0.6)"],
+              // デバッグ時は使用観測点の黒い縁そのものを重みで色分けする
+              // (青=小さい、黄=中、赤=大きい)。別マークは重ねない。
+              "circle-stroke-color": ["case",
+                ["has", "debugWeight"],
+                ["interpolate", ["linear"], ["get", "debugWeight"],
+                  0, "#3B82F6", 0.25, "#22C55E", 0.6, "#FACC15", 1, "#EF4444"],
+                ["get", "isDetected"], "#111111",
+                "rgba(255,255,255,0.6)"],
             },
           });
 
@@ -1307,10 +1315,15 @@ export function MapCanvas({
             filter: ["==", ["get", "useIcon"], true],
             layout: {
               visibility: "none",
+              // デバッグ時は白ぶちを重みで色分けしたアイコン版を使う
               "icon-image": [
                 "step", ["zoom"],
-                ["concat", "station-icon-", ["get", "intensityKey"], "-dot"],
-                6, ["concat", "station-icon-", ["get", "intensityKey"], "-num"],
+                ["case", ["has", "debugWeightBand"],
+                  ["concat", "station-icon-", ["get", "intensityKey"], "-dot-w", ["to-string", ["get", "debugWeightBand"]]],
+                  ["concat", "station-icon-", ["get", "intensityKey"], "-dot"]],
+                6, ["case", ["has", "debugWeightBand"],
+                  ["concat", "station-icon-", ["get", "intensityKey"], "-num-w", ["to-string", ["get", "debugWeightBand"]]],
+                  ["concat", "station-icon-", ["get", "intensityKey"], "-num"]],
               ],
               "icon-size": [
                 "interpolate", ["linear"], ["zoom"],
@@ -1981,6 +1994,8 @@ export function MapCanvas({
   // 震源推定の最新結果(Map<eventId, result>)。P波・S波到達円のアニメーション
   // (requestAnimationFrameで独立に回る、下方のuseEffect)がここを参照する。
   const lastEpicenterEstimatesRef = useRef(new Map());
+  const debugWeightBorderEnabledRef = useRef(false);
+  debugWeightBorderEnabledRef.current = debugWeightBorderEnabled;
   // 最新のeews(震源推定の表示抑制と、EEWのP/S波円アニメーションが参照する)
   const eewsRef = useRef(eews);
   eewsRef.current = eews;
@@ -2195,6 +2210,16 @@ export function MapCanvas({
     // 許容する。
     // グリッド検知がONの間は、検知済み観測点の黒い縁取りは付けない(処理が重くなるため)。
     // 縁取りの強調をオフにしている間も、付けない。
+    const debugWeights = new Map();
+    if (debugWeightBorderEnabledRef.current) {
+      for (const est of lastEpicenterEstimatesRef.current?.values() ?? []) {
+        for (const [id, w] of Object.entries(est?.estimationDetectionWeights ?? {})) {
+          const cw = Math.max(0, Math.min(1, w));
+          debugWeights.set(id, cw);
+          debugWeights.set(Number(id), cw);
+        }
+      }
+    }
     const detectedStationIds = gridDetectionEnabled || !detectedOutlineEnabled
       ? new Set()
       : buildDetectedStationIdSet(lastShakeEventsRef.current);
@@ -2243,6 +2268,10 @@ export function MapCanvas({
             intensityKey,
             sortOrder,
             isDetected: detectedStationIds.has(s.id),
+            ...(debugWeights.has(s.id) ? {
+              debugWeight: debugWeights.get(s.id),
+              debugWeightBand: debugWeights.get(s.id) >= 0.6 ? 3 : debugWeights.get(s.id) >= 0.35 ? 2 : debugWeights.get(s.id) >= 0.12 ? 1 : 0,
+            } : {}),
           },
         };
       })
@@ -2255,7 +2284,7 @@ export function MapCanvas({
       //   平常時(しきい値未満でfeaturesが空のまま等)はこれで大半の更新が止まる。
       // - 操作中は最新のfeaturesを保留し、操作終了時(moveend)に1回だけ適用する。
       // 検知・推定のtickとスナップショット更新はこの分岐の外で常に行う(止めない)。
-      const sig = features.map(f => `${f.properties.id}:${f.properties.dotColor || ""}:${f.properties.intensityKey || ""}:${f.properties.isDetected ? 1 : 0}`).join(",");
+      const sig = features.map(f => `${f.properties.id}:${f.properties.dotColor || ""}:${f.properties.intensityKey || ""}:${f.properties.isDetected ? 1 : 0}:${f.properties.debugWeight != null ? f.properties.debugWeight.toFixed(2) : ""}`).join(",");
       if (mapInteractingRef.current) {
         pendingRealtimeFeaturesRef.current = { features, sig };
       } else if (sig !== lastRealtimeSigRef.current) {
