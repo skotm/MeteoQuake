@@ -258,6 +258,24 @@ export class AnalysisPipeline {
       gridJustDisabled = true;
     }
 
+    // 影イベントの誤検出を推定結果で絞る。親と近くて親よりMが大きい影、
+    // M上限張り付きで一意性未確定の影は表示しない(内部イベントは残る)。
+    if (estimates && shakeEvents.length > 1) {
+      shakeEvents = shakeEvents.filter((e: any) => {
+        if (!e.shadow) return true;
+        const est: any = estimates.get(e.id);
+        if (!est) return true;
+        if (est.magnitudeBound === "high" && !est.uniquenessConfirmed) return false;
+        const parentEst: any = e.parentEventId != null ? estimates.get(e.parentEventId) : null;
+        if (parentEst && est.magnitude > parentEst.magnitude) {
+          const dLat = (est.lat - parentEst.lat) * 111;
+          const dLon = (est.lon - parentEst.lon) * 111 * Math.cos((est.lat * Math.PI) / 180);
+          if (Math.hypot(dLat, dLon) < 50) return false;
+        }
+        return true;
+      });
+    }
+
     return { didReset, shakeEvents, estimates, grid, gridJustDisabled };
   }
 }
