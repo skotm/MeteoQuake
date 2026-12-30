@@ -2642,6 +2642,10 @@ export class ShakeDetectionEngine {
     // 扱いはこれまでと変わらない。
     return [...this.events.values()]
       .filter(e => e.centerLat != null && (!e.shadow || e.pointCount >= 15) && now - e.createdAt <= params.displayMaxAgeMs)
+      // 表示は最大3件まで。コーダで割れた小さい誤検出で画面が埋まるのを防ぐ。
+      // 内部のイベント・観測点所属はそのまま残す。最大震度の大きい順に残す。
+      .sort((a, b) => (b.peakIntensity ?? -3) - (a.peakIntensity ?? -3))
+      .slice(0, 3)
       .map(e => {
         const { detectionTimes, ...rest } = e;
         return {
