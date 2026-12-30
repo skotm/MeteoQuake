@@ -2323,6 +2323,14 @@ export function MapCanvas({
         // 登録してもそのシンボルを自動的には拾い直さないことがある。画像の
         // 登録(updateEpicenterEstimateLabels)を先に済ませてから、それを
         // 参照するsetDataを呼ぶ順序に変更した。
+        // 震央地名データが未読み込みだとラベルに地名が出ないため、推定が
+        // 出た時点で読み込む(ピックモード以外でも必要)。
+        if (displayEstimates.size > 0 && !epicenterNamesGeoDataRef.current && !epicenterNamesLoadedRef.current) {
+          epicenterNamesLoadedRef.current = true;
+          loadEpicenterNamesData()
+            .then((geojson) => { epicenterNamesGeoDataRef.current = geojson; })
+            .catch(() => { epicenterNamesLoadedRef.current = false; });
+        }
         updateEpicenterEstimateLabels(map, displayEstimates, epicenterLabelCacheRef, (est) => epicenterNamesGeoDataRef.current ? findEpicenterNameByPoint(epicenterNamesGeoDataRef.current, est.lat, est.lon) : null);
         const epicenterSource = map.getSource("epicenter-estimates");
         if (epicenterSource) {

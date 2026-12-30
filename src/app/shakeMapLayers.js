@@ -73,7 +73,7 @@ export function buildEpicenterEstimateFeatures(estimates) {
    サイズのcanvasを1枚だけ持ち、内容が変わったらupdateImageで差し替える」
    方式にして、登録数をイベント数(通常は数件)の範囲に収める。
    ───────────────────────────────────────────────────── */
-const EPICENTER_LABEL_CANVAS_WIDTH = 230;
+const EPICENTER_LABEL_CANVAS_WIDTH = 200;
 const EPICENTER_LABEL_CANVAS_HEIGHT = 84;
 // icon-imageは1つのbitmap内での座標(ピクセル)基準で解像度非依存に描画
 // したいため、実際の表示解像度より高い倍率で焼いておく(文字がぼやけない
@@ -156,7 +156,7 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   ctx.font = `700 ${fontSize}px ${FONT_SANS}`;
   const line2Width = ctx.measureText(line2).width;
   const textWidth = Math.max(line1Width, line2Width + arrowBlock);
-  const gaugeWidth = Math.min(w - paddingX * 2, Math.max(textWidth, 120 * S));
+  const gaugeWidth = 110 * S; // 文字の長さで変わらない固定長
   // 黒い塗りつぶしは置かず、文字の影だけで読めるようにする(A2a案)。
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
@@ -173,10 +173,16 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   }
   ctx.font = `700 ${fontSize}px ${FONT_SANS}`;
   ctx.fillStyle = "#FFFFFF";
-  ctx.fillText(line2, paddingX, y);
+  // 矢印はMの値の直後(深さの前)に置く。行末だと深さの後ろに付いて見えるため。
+  const mPart = line2.split(" · ")[0];
+  const restPart = line2.slice(mPart.length);
+  ctx.fillText(mPart, paddingX, y);
+  let x = paddingX + ctx.measureText(mPart).width;
   if (arrowDirection) {
-    drawDoubleChevron(ctx, paddingX + line2Width + arrowGap, y + (fontSize - arrowHeight) / 2, arrowHeight, arrowDirection, "#FFFFFF");
+    drawDoubleChevron(ctx, x + arrowGap, y + (fontSize - arrowHeight) / 2, arrowHeight, arrowDirection, "#FFFFFF");
+    x += arrowGap + arrowWidth;
   }
+  ctx.fillText(restPart, x, y);
   y += fontSize * 1.3 + 5 * S; // ゲージは文字に被らないよう間を空ける
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
