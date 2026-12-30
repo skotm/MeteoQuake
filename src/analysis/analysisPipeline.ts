@@ -270,6 +270,7 @@ export class AnalysisPipeline {
         }
         const est: any = estimates.get(e.id);
         if (!est) return true;
+        if (maxConf >= 0.8 && (est.confidence ?? 1) < 0.5) return false;
         if (est.magnitudeBound === "high" && !est.uniquenessConfirmed) return false;
         const parentEst: any = e.parentEventId != null ? estimates.get(e.parentEventId) : null;
         if (parentEst && est.magnitude > parentEst.magnitude) {
