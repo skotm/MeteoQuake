@@ -139,74 +139,42 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   const w = EPICENTER_LABEL_CANVAS_WIDTH * EPICENTER_LABEL_CANVAS_SCALE;
   const h = EPICENTER_LABEL_CANVAS_HEIGHT * EPICENTER_LABEL_CANVAS_SCALE;
   const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = w; canvas.height = h;
   const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, w, h);
   const S = EPICENTER_LABEL_CANVAS_SCALE;
-  const [line1, line2] = buildEpicenterLabelText(depthKm, magnitude, placeName).split("\n");
-  const placeFontSize = 13 * S;
-  const fontSize = 17 * S;
   const paddingX = (leaderSide === 0 ? 10 : 42) * S;
   const paddingY = 5 * S;
   const arrowDirection = magnitude != null ? magnitudeArrowDirection(magnitudeBound) : null;
-  const arrowHeight = fontSize * 0.9;
-  const arrowWidth = arrowHeight * DOUBLE_CHEVRON_ASPECT;
-  const arrowGap = 5 * S;
-  const arrowBlock = arrowDirection ? arrowGap + arrowWidth : 0;
-  ctx.font = `600 ${placeFontSize}px ${FONT_SANS}`;
-  const line1Width = line1 ? ctx.measureText(line1).width : 0;
-  ctx.font = `700 ${fontSize}px ${FONT_SANS}`;
-  const line2Width = ctx.measureText(line2).width;
-  const textWidth = Math.max(line1Width, line2Width + arrowBlock);
-  const shrink = Math.min(1, (110 * S) / Math.max(1, textWidth));
-  const gaugeWidth = 110 * S; // 文字の長さで変わらない固定長
-  // 黒い塗りつぶしは置かず、文字の影だけで読めるようにする(A2a案)。
-  ctx.textAlign = "left";
-  ctx.textBaseline = "top";
-  ctx.shadowColor = "rgba(30,38,48,0.9)";
-  ctx.shadowBlur = 4 * S;
-  ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = 1 * S;
-  ctx.save(); ctx.translate(paddingX, paddingY); ctx.scale(shrink, shrink); ctx.translate(-paddingX, -paddingY);
+  const parts = [["M", 13], [magnitude != null ? magnitude.toFixed(1) : "--", 23], ["深さ", 11], [String(Math.round(depthKm)), 19], ["km程度", 11]];
+  let textWidth = 0;
+  for (const [t, size] of parts) { ctx.font = `700 ${size * S}px ${FONT_SANS}`; textWidth += ctx.measureText(t).width + 3 * S; }
+  if (arrowDirection) textWidth += 16 * S;
+  const gaugeWidth = Math.min(textWidth, w - paddingX - 6 * S);
+  ctx.textAlign = "left"; ctx.textBaseline = "top";
+  ctx.shadowColor = "rgba(30,38,48,0.9)"; ctx.shadowBlur = 4 * S; ctx.shadowOffsetY = 1 * S;
   let y = paddingY;
-  if (line1) {
-    ctx.font = `600 ${placeFontSize}px ${FONT_SANS}`;
-    ctx.fillStyle = "rgba(255,255,255,0.88)";
-    ctx.fillText(line1, paddingX, y);
-    y += placeFontSize * 1.25;
-  }
-  ctx.font = `700 ${fontSize}px ${FONT_SANS}`;
+  if (placeName) { ctx.font = `600 ${12 * S}px ${FONT_SANS}`; ctx.fillStyle = "rgba(255,255,255,0.88)"; ctx.fillText(placeName, paddingX, y); y += 15 * S; }
+  let x = paddingX; const baseY = y + 23 * S;
   ctx.fillStyle = "#FFFFFF";
-  // 矢印はMの値の直後(深さの前)に置く。行末だと深さの後ろに付いて見えるため。
-  const mPart = line2.split(" · ")[0];
-  const restPart = line2.slice(mPart.length);
-  ctx.fillText(mPart, paddingX, y);
-  let x = paddingX + ctx.measureText(mPart).width;
-  if (arrowDirection) {
-    drawDoubleChevron(ctx, x + arrowGap, y + (fontSize - arrowHeight) / 2, arrowHeight, arrowDirection, "#FFFFFF");
-    x += arrowGap + arrowWidth;
-  }
-  ctx.fillText(restPart, x, y);
-  y += fontSize * 1.15 + 2 * S;
-  ctx.restore();
-  ctx.shadowBlur = 0;
-  ctx.shadowOffsetY = 0;
+  parts.forEach(([t, size], i) => {
+    ctx.font = `700 ${size * S}px ${FONT_SANS}`;
+    ctx.fillText(t, x, baseY - size * S);
+    x += ctx.measureText(t).width + 3 * S;
+    if (i === 1 && arrowDirection) { drawDoubleChevron(ctx, x, baseY - 18 * S, 16 * S, arrowDirection, "#FFFFFF"); x += 16 * S; }
+  });
+  y = baseY + 4 * S;
+  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
   if (confidence != null) {
-    const gaugeH = 4 * S;
-    const r = gaugeH / 2;
-    ctx.beginPath(); ctx.roundRect(paddingX, y, gaugeWidth, gaugeH, r);
-    ctx.fillStyle = "rgba(30,38,48,0.45)"; ctx.fill();
+    const gaugeH = 4 * S, r = gaugeH / 2;
+    ctx.beginPath(); ctx.roundRect(paddingX, y, gaugeWidth, gaugeH, r); ctx.fillStyle = "rgba(30,38,48,0.45)"; ctx.fill();
     const filled = Math.max(gaugeH, gaugeWidth * Math.min(1, Math.max(0, confidence)));
     ctx.beginPath(); ctx.roundRect(paddingX, y, filled, gaugeH, r);
-    ctx.fillStyle = confidence >= 0.7 ? "#34C759" : confidence >= 0.4 ? "#FF9500" : "#FF3B30";
-    ctx.fill();
+    ctx.fillStyle = confidence >= 0.7 ? "#34C759" : confidence >= 0.4 ? "#FF9500" : "#FF3B30"; ctx.fill();
   }
-  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.6 * S;
-  if (leaderSide !== 0) { ctx.beginPath();
-  const ly = leaderSide < 0 ? h - 6 * S : 6 * S;
-  ctx.moveTo(2 * S, ly); ctx.lineTo(24 * S, h / 2); ctx.lineTo(38 * S, h / 2); ctx.stroke(); }
+  if (leaderSide !== 0) {
+    ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.6 * S; ctx.beginPath();
+    ctx.moveTo(2 * S, 6 * S); ctx.lineTo(24 * S, h / 2); ctx.lineTo(38 * S, h / 2); ctx.stroke();
+  }
   return ctx.getImageData(0, 0, w, h);
 }
 
