@@ -39,10 +39,7 @@ export function computeEpicenterLabelLayout(map, estimates) {
   for (const [id] of sorted) {
     const p = pts.get(id);
     const down = placed.some(q => Math.abs(q.x - p.x) < 248 && Math.abs(q.y - p.y) < 50);
-    const rightOverflow = width ? p.x + 12 + 240 - (width - 8) : 0;
-    const leftOverflow = width ? 8 - (p.x - 12 - 240) : 0;
-    const flip = rightOverflow > 0 && leftOverflow < rightOverflow;
-    layout.set(id, flip ? (down ? 3 : 2) : (down ? 1 : 0));
+    layout.set(id, down ? 1 : 0);
     placed.push(p);
   }
   return layout;
