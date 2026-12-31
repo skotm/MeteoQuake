@@ -2347,11 +2347,16 @@ export class ShakeDetectionEngine {
       let targetEvent;
       if (relatedEvents.length > 1) {
         relatedEvents.sort((a, b) => a.createdAt - b.createdAt);
+        const newest = relatedEvents[relatedEvents.length - 1];
+        if (newest.createdAt - relatedEvents[0].createdAt > 90_000 && relatedEvents[0].pointCount > 200 && newest.pointCount > 20) {
+          targetEvent = newest;
+        } else {
         targetEvent = relatedEvents[0];
         for (const other of relatedEvents.slice(1)) {
           if (other.id === targetEvent.id) continue;
           mergeEventInto(targetEvent, other);
           this.events.delete(other.id);
+        }
         }
       } else if (relatedEvents.length === 1) {
         targetEvent = relatedEvents[0];
