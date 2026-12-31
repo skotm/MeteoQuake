@@ -58,7 +58,7 @@ export function buildEpicenterEstimateFeatures(estimates) {
         // updateEpicenterEstimateLabels側でeventIdごとに1枚だけ登録・
         // 更新するbitmap(registerOrUpdateEpicenterLabelIcon参照)。
         labelIconId: `epicenter-label-${eventId}`,
-        labelOffset: allEst.filter(q => q !== est && Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? [12, 0] : [44, placed.filter(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? -64 : 64],
+        labelSide: allEst.filter(q => q !== est && Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? 0 : placed.filter(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? -1 : 1,
       },
     });
   }

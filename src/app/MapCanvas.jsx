@@ -1162,7 +1162,7 @@ export function MapCanvas({
               "icon-image": ["get", "labelIconId"],
               "icon-anchor": "left",
               // マーカー本体の半径(confirmed時8px)の外側に少し余白を取って配置
-              "icon-offset": ["get", "labelOffset"],
+              "icon-offset": ["match", ["get", "labelSide"], -1, ["literal", [44, -64]], 1, ["literal", [44, 64]], ["literal", [12, 0]]],
               "icon-size": 1,
               "icon-allow-overlap": true,
               "icon-ignore-placement": true,
