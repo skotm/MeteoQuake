@@ -161,7 +161,7 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   canvas.width = w; canvas.height = h;
   const ctx = canvas.getContext("2d");
   const S = EPICENTER_LABEL_CANVAS_SCALE;
-  const paddingX = (leaderSide === 1 ? 14 : 10) * S;
+  const paddingX = (leaderSide === 1 ? 14 : (leaderSide === 2 || leaderSide === 3) ? 80 : 10) * S;
   const paddingY = 5 * S;
   const arrowDirection = magnitude != null ? magnitudeArrowDirection(magnitudeBound) : null;
   const parts = [["M", 13], [magnitude != null ? magnitude.toFixed(1) : "--", 23], ["深さ", 11], [String(Math.round(depthKm)), 19], ["km程度", 11]];
@@ -211,7 +211,7 @@ export function updateEpicenterEstimateLabels(map, estimates, cacheRef, placeNam
   for (const [eventId, est] of estimates) {
     if (!est) continue;
     const mode = layout.get(eventId) ?? 0;
-    const leaderSide = mode === 1 ? 1 : mode === 3 ? 2 : 0;
+    const leaderSide = mode === 1 ? 1 : mode === 3 ? 2 : mode === 2 ? 3 : 0;
     activeIds.add(eventId);
     const imageId = `epicenter-label-${eventId}`;
     // 信頼度も内容の一部(変わったらラベルを描き直す)
