@@ -58,7 +58,7 @@ export function buildEpicenterEstimateFeatures(estimates) {
         // updateEpicenterEstimateLabels側でeventIdごとに1枚だけ登録・
         // 更新するbitmap(registerOrUpdateEpicenterLabelIcon参照)。
         labelIconId: `epicenter-label-${eventId}`,
-        labelSide: allEst.filter(q => q !== est && Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? 0 : placed.filter(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? -1 : 1,
+        labelSide: allEst.filter(q => q !== est && Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? 0 : placed.filter(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? 0 : 1,
       },
     });
   }
@@ -223,7 +223,7 @@ export function updateEpicenterEstimateLabels(map, estimates, cacheRef, placeNam
     if (!est) continue;
     const allLabels = [...estimates.values()].filter(Boolean);
     const nearOther = allLabels.some(q => q !== est && Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5);
-    const leaderSide = !nearOther ? 0 : placedLabels.some(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5) ? 1 : -1;
+    const leaderSide = !nearOther ? 0 : placedLabels.some(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5) ? 1 : 0;
     placedLabels.push(est);
     activeIds.add(eventId);
     const imageId = `epicenter-label-${eventId}`;
