@@ -1175,6 +1175,7 @@ export function MapCanvas({
             // unknown property")。
             paint: {
               "icon-opacity": ["match", ["get", "level"], 0, 0.35, 1, 0.5, 2, 0.75, 1],
+              "icon-translate": [0, side * 64],
             },
           });
 
