@@ -31,6 +31,7 @@ export function buildDetectedStationIdSet(shakeEvents) {
 // 検知点数が少なすぎて推定不能(null)のイベントは表示しない。
 export function buildEpicenterEstimateFeatures(estimates) {
   const features = [];
+  const placed = [];
   for (const [eventId, est] of estimates) {
     if (!est) continue;
     features.push({
@@ -56,6 +57,7 @@ export function buildEpicenterEstimateFeatures(estimates) {
         // updateEpicenterEstimateLabels側でeventIdごとに1枚だけ登録・
         // 更新するbitmap(registerOrUpdateEpicenterLabelIcon参照)。
         labelIconId: `epicenter-label-${eventId}`,
+        labelOffset: [44, placed.filter(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? -56 : 56],
       },
     });
   }
@@ -73,7 +75,7 @@ export function buildEpicenterEstimateFeatures(estimates) {
    サイズのcanvasを1枚だけ持ち、内容が変わったらupdateImageで差し替える」
    方式にして、登録数をイベント数(通常は数件)の範囲に収める。
    ───────────────────────────────────────────────────── */
-const EPICENTER_LABEL_CANVAS_WIDTH = 200;
+const EPICENTER_LABEL_CANVAS_WIDTH = 240;
 const EPICENTER_LABEL_CANVAS_HEIGHT = 84;
 // icon-imageは1つのbitmap内での座標(ピクセル)基準で解像度非依存に描画
 // したいため、実際の表示解像度より高い倍率で焼いておく(文字がぼやけない
@@ -132,7 +134,7 @@ function drawDoubleChevron(ctx, x, y, height, direction, color) {
 
 // confidence: 信頼度(0.00〜1.00)。あれば、2行目のM(推定マグニチュード)の右に小さく
 // 添える(要件: 推定Mと同じ行の、Mの右に小さく表示)。
-export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, magnitudeBound = null, placeName = null) {
+export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, magnitudeBound = null, placeName = null, leaderSide = -1) {
   const w = EPICENTER_LABEL_CANVAS_WIDTH * EPICENTER_LABEL_CANVAS_SCALE;
   const h = EPICENTER_LABEL_CANVAS_HEIGHT * EPICENTER_LABEL_CANVAS_SCALE;
   const canvas = document.createElement("canvas");
@@ -144,7 +146,7 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   const [line1, line2] = buildEpicenterLabelText(depthKm, magnitude, placeName).split("\n");
   const placeFontSize = 13 * S;
   const fontSize = 17 * S;
-  const paddingX = 10 * S;
+  const paddingX = 42 * S;
   const paddingY = 5 * S;
   const arrowDirection = magnitude != null ? magnitudeArrowDirection(magnitudeBound) : null;
   const arrowHeight = fontSize * 0.9;
@@ -156,6 +158,8 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   ctx.font = `700 ${fontSize}px ${FONT_SANS}`;
   const line2Width = ctx.measureText(line2).width;
   const textWidth = Math.max(line1Width, line2Width + arrowBlock);
+  const shrink = Math.min(1, (w - paddingX - 6 * S) / Math.max(1, textWidth));
+  ctx.save(); ctx.translate(paddingX, 0); ctx.scale(shrink, shrink); ctx.translate(-paddingX, 0);
   const gaugeWidth = 110 * S; // 文字の長さで変わらない固定長
   // 黒い塗りつぶしは置かず、文字の影だけで読めるようにする(A2a案)。
   ctx.textAlign = "left";
@@ -196,6 +200,12 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
     ctx.fillStyle = confidence >= 0.7 ? "#34C759" : confidence >= 0.4 ? "#FF9500" : "#FF3B30";
     ctx.fill();
   }
+  ctx.restore();
+  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+  ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.6 * S;
+  ctx.beginPath();
+  const ly = leaderSide < 0 ? h - 6 * S : 6 * S;
+  ctx.moveTo(2 * S, ly); ctx.lineTo(24 * S, h / 2); ctx.lineTo(38 * S, h / 2); ctx.stroke();
   return ctx.getImageData(0, 0, w, h);
 }
 
@@ -207,16 +217,19 @@ export function updateEpicenterEstimateLabels(map, estimates, cacheRef, placeNam
   const cache = cacheRef.current;
   const activeIds = new Set();
 
+  const placedLabels = [];
   for (const [eventId, est] of estimates) {
     if (!est) continue;
+    const leaderSide = placedLabels.some(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5) ? 1 : -1;
+    placedLabels.push(est);
     activeIds.add(eventId);
     const imageId = `epicenter-label-${eventId}`;
     // 信頼度も内容の一部(変わったらラベルを描き直す)
     const placeName = placeNameFor ? placeNameFor(est) : null;
-    const text = `${buildEpicenterLabelText(Math.round(est.depthKm), est.magnitude, placeName)}|${est.confidence != null ? est.confidence.toFixed(2) : ""}|${est.magnitudeBound ?? ""}`;
+    const text = `${buildEpicenterLabelText(Math.round(est.depthKm), est.magnitude, placeName)}|${est.confidence != null ? est.confidence.toFixed(2) : ""}|${est.magnitudeBound ?? ""}|${leaderSide}`;
     if (cache.get(eventId) === text) continue; // 内容が変わっていなければ何もしない
 
-    const imageData = drawEpicenterLabelCanvas(Math.round(est.depthKm), est.magnitude, est.confidence ?? null, est.magnitudeBound ?? null, placeName);
+    const imageData = drawEpicenterLabelCanvas(Math.round(est.depthKm), est.magnitude, est.confidence ?? null, est.magnitudeBound ?? null, placeName, leaderSide);
     if (map.hasImage(imageId)) {
       map.updateImage(imageId, imageData);
     } else {
