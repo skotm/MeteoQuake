@@ -168,7 +168,7 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   ctx.shadowBlur = 4 * S;
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = 1 * S;
-  ctx.save(); ctx.translate(paddingX, 0); ctx.scale(shrink, 1); ctx.translate(-paddingX, 0);
+  ctx.save(); ctx.translate(paddingX, paddingY); ctx.scale(shrink, shrink); ctx.translate(-paddingX, -paddingY);
   let y = paddingY;
   if (line1) {
     ctx.font = `600 ${placeFontSize}px ${FONT_SANS}`;
