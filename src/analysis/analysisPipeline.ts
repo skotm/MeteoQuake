@@ -262,15 +262,22 @@ export class AnalysisPipeline {
     // M上限張り付きで一意性未確定の影は表示しない(内部イベントは残る)。
     if (estimates && shakeEvents.length > 1) {
       const maxConf = Math.max(...shakeEvents.map((e: any) => estimates.get(e.id)?.confidence ?? 0));
+      const anchorEst: any = shakeEvents.map((e: any) => estimates.get(e.id)).find((x: any) => x && (x.confidence ?? 0) >= 0.8);
+      const nearAnchor = (est: any) => {
+        if (!anchorEst || !est) return false;
+        const dLat = (est.lat - anchorEst.lat) * 111;
+        const dLon = (est.lon - anchorEst.lon) * 111 * Math.cos((est.lat * Math.PI) / 180);
+        return Math.hypot(dLat, dLon) < 50;
+      };
       shakeEvents = shakeEvents.filter((e: any) => {
         if (!e.shadow) {
           const est: any = estimates.get(e.id);
-          if (est && maxConf >= 0.8 && (est.confidence ?? 1) < 0.5) return false;
+          if (est && maxConf >= 0.8 && (est.confidence ?? 1) < 0.5 && !nearAnchor(est)) return false;
           return true;
         }
         const est: any = estimates.get(e.id);
         if (!est) return true;
-        if (maxConf >= 0.8 && (est.confidence ?? 1) < 0.5) return false;
+        if (maxConf >= 0.8 && (est.confidence ?? 1) < 0.5 && !nearAnchor(est)) return false;
         if (est.magnitudeBound === "high" && !est.uniquenessConfirmed) return false;
         const parentEst: any = e.parentEventId != null ? estimates.get(e.parentEventId) : null;
         if (parentEst && est.magnitude > parentEst.magnitude) {
@@ -282,6 +289,7 @@ export class AnalysisPipeline {
       });
     }
 
+    shakeEvents = shakeEvents.slice(0, 2);
     if (estimates) {
       const shown = new Set(shakeEvents.map((e: any) => e.id));
       estimates = new Map([...estimates].filter(([id]) => shown.has(id)));

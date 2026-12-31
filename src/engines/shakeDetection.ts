@@ -2654,7 +2654,7 @@ export class ShakeDetectionEngine {
       .filter(e => e.shadow || e.pointCount >= Math.max(10, maxPointCount * 0.05))
       // 表示は最大3件まで。最大震度の大きい順に残す。
       .sort((a, b) => (b.peakIntensity ?? -3) - (a.peakIntensity ?? -3))
-      .slice(0, 2)
+      .slice(0, 5)
       .map(e => {
         const { detectionTimes, ...rest } = e;
         return {
