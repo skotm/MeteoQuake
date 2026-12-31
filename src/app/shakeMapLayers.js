@@ -32,6 +32,7 @@ export function buildDetectedStationIdSet(shakeEvents) {
 export function buildEpicenterEstimateFeatures(estimates) {
   const features = [];
   const placed = [];
+  const allEst = [...estimates.values()].filter(Boolean);
   for (const [eventId, est] of estimates) {
     if (!est) continue;
     features.push({
@@ -57,7 +58,7 @@ export function buildEpicenterEstimateFeatures(estimates) {
         // updateEpicenterEstimateLabels側でeventIdごとに1枚だけ登録・
         // 更新するbitmap(registerOrUpdateEpicenterLabelIcon参照)。
         labelIconId: `epicenter-label-${eventId}`,
-        labelOffset: [44, placed.filter(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? -56 : 56],
+        labelOffset: allEst.filter(q => q !== est && Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? [12, 0] : [44, placed.filter(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? -64 : 64],
       },
     });
   }
@@ -134,7 +135,7 @@ function drawDoubleChevron(ctx, x, y, height, direction, color) {
 
 // confidence: 信頼度(0.00〜1.00)。あれば、2行目のM(推定マグニチュード)の右に小さく
 // 添える(要件: 推定Mと同じ行の、Mの右に小さく表示)。
-export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, magnitudeBound = null, placeName = null, leaderSide = -1) {
+export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, magnitudeBound = null, placeName = null, leaderSide = 0) {
   const w = EPICENTER_LABEL_CANVAS_WIDTH * EPICENTER_LABEL_CANVAS_SCALE;
   const h = EPICENTER_LABEL_CANVAS_HEIGHT * EPICENTER_LABEL_CANVAS_SCALE;
   const canvas = document.createElement("canvas");
@@ -146,7 +147,7 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   const [line1, line2] = buildEpicenterLabelText(depthKm, magnitude, placeName).split("\n");
   const placeFontSize = 13 * S;
   const fontSize = 17 * S;
-  const paddingX = 42 * S;
+  const paddingX = (leaderSide === 0 ? 10 : 42) * S;
   const paddingY = 5 * S;
   const arrowDirection = magnitude != null ? magnitudeArrowDirection(magnitudeBound) : null;
   const arrowHeight = fontSize * 0.9;
@@ -159,7 +160,6 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   const line2Width = ctx.measureText(line2).width;
   const textWidth = Math.max(line1Width, line2Width + arrowBlock);
   const shrink = Math.min(1, (w - paddingX - 6 * S) / Math.max(1, textWidth));
-  ctx.save(); ctx.translate(paddingX, 0); ctx.scale(shrink, shrink); ctx.translate(-paddingX, 0);
   const gaugeWidth = 110 * S; // 文字の長さで変わらない固定長
   // 黒い塗りつぶしは置かず、文字の影だけで読めるようにする(A2a案)。
   ctx.textAlign = "left";
@@ -168,6 +168,7 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   ctx.shadowBlur = 4 * S;
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = 1 * S;
+  ctx.save(); ctx.translate(paddingX, 0); ctx.scale(shrink, 1); ctx.translate(-paddingX, 0);
   let y = paddingY;
   if (line1) {
     ctx.font = `600 ${placeFontSize}px ${FONT_SANS}`;
@@ -203,9 +204,9 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   ctx.restore();
   ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
   ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.6 * S;
-  ctx.beginPath();
+  if (leaderSide !== 0) { ctx.beginPath();
   const ly = leaderSide < 0 ? h - 6 * S : 6 * S;
-  ctx.moveTo(2 * S, ly); ctx.lineTo(24 * S, h / 2); ctx.lineTo(38 * S, h / 2); ctx.stroke();
+  ctx.moveTo(2 * S, ly); ctx.lineTo(24 * S, h / 2); ctx.lineTo(38 * S, h / 2); ctx.stroke(); }
   return ctx.getImageData(0, 0, w, h);
 }
 
@@ -220,7 +221,9 @@ export function updateEpicenterEstimateLabels(map, estimates, cacheRef, placeNam
   const placedLabels = [];
   for (const [eventId, est] of estimates) {
     if (!est) continue;
-    const leaderSide = placedLabels.some(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5) ? 1 : -1;
+    const allLabels = [...estimates.values()].filter(Boolean);
+    const nearOther = allLabels.some(q => q !== est && Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5);
+    const leaderSide = !nearOther ? 0 : placedLabels.some(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5) ? 1 : -1;
     placedLabels.push(est);
     activeIds.add(eventId);
     const imageId = `epicenter-label-${eventId}`;
