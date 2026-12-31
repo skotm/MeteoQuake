@@ -29,7 +29,26 @@ export function buildDetectedStationIdSet(shakeEvents) {
 
 // estimates: Map<eventId, estimateEpicenter()の戻り値 | null>
 // 検知点数が少なすぎて推定不能(null)のイベントは表示しない。
-export function buildEpicenterEstimateFeatures(estimates) {
+export function computeEpicenterLabelLayout(map, estimates) {
+  const layout = new Map();
+  const entries = [...estimates].filter(([, e]) => e);
+  const width = map?.getCanvas?.()?.clientWidth || 0;
+  const pts = new Map(entries.map(([id, e]) => [id, map?.project ? map.project([e.lon, e.lat]) : { x: 0, y: 0 }]));
+  const sorted = [...entries].sort((a, b) => Number(a[0]) - Number(b[0]));
+  const placed = [];
+  for (const [id] of sorted) {
+    const p = pts.get(id);
+    const down = placed.some(q => Math.abs(q.x - p.x) < 248 && Math.abs(q.y - p.y) < 50);
+    const rightOverflow = width ? p.x + 12 + 240 - (width - 8) : 0;
+    const leftOverflow = width ? 8 - (p.x - 12 - 240) : 0;
+    const flip = rightOverflow > 0 && leftOverflow < rightOverflow;
+    layout.set(id, flip ? (down ? 3 : 2) : (down ? 1 : 0));
+    placed.push(p);
+  }
+  return layout;
+}
+export function buildEpicenterEstimateFeatures(estimates, map = null) {
+  const layout = computeEpicenterLabelLayout(map, estimates);
   const features = [];
   const placed = [];
   const allEst = [...estimates.values()].filter(Boolean);
@@ -58,7 +77,7 @@ export function buildEpicenterEstimateFeatures(estimates) {
         // updateEpicenterEstimateLabels側でeventIdごとに1枚だけ登録・
         // 更新するbitmap(registerOrUpdateEpicenterLabelIcon参照)。
         labelIconId: `epicenter-label-${eventId}`,
-        labelSide: (() => { const nearIds = [...estimates].filter(([id,q]) => q && Math.abs(q.lat-est.lat)<0.5 && Math.abs(q.lon-est.lon)<0.5).map(([id])=>Number(id)); return nearIds.length>1 && Number(eventId)===Math.max(...nearIds) ? 1 : 0; })(),
+        labelSide: layout.get(eventId) ?? 0,
       },
     });
   }
@@ -142,7 +161,7 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   canvas.width = w; canvas.height = h;
   const ctx = canvas.getContext("2d");
   const S = EPICENTER_LABEL_CANVAS_SCALE;
-  const paddingX = (leaderSide === 0 ? 10 : 14) * S;
+  const paddingX = (leaderSide === 1 ? 14 : 10) * S;
   const paddingY = 5 * S;
   const arrowDirection = magnitude != null ? magnitudeArrowDirection(magnitudeBound) : null;
   const parts = [["M", 13], [magnitude != null ? magnitude.toFixed(1) : "--", 23], ["深さ", 11], [String(Math.round(depthKm)), 19], ["km程度", 11]];
@@ -171,9 +190,11 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
     ctx.beginPath(); ctx.roundRect(paddingX, y, filled, gaugeH, r);
     ctx.fillStyle = confidence >= 0.7 ? "#34C759" : confidence >= 0.4 ? "#FF9500" : "#FF3B30"; ctx.fill();
   }
-  if (leaderSide !== 0) {
+  if (leaderSide === 1 || leaderSide === 2) {
     ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.6 * S; ctx.beginPath();
-    ctx.moveTo(2 * S, 6 * S); ctx.lineTo(6 * S, h / 2); ctx.lineTo(10 * S, h / 2); ctx.stroke();
+    if (leaderSide === 1) { ctx.moveTo(2 * S, 6 * S); ctx.lineTo(6 * S, h / 2); ctx.lineTo(10 * S, h / 2); }
+    else { ctx.moveTo(w - 2 * S, 2 * S); ctx.lineTo(w - 34 * S, h / 2); ctx.lineTo(w - 44 * S, h / 2); }
+    ctx.stroke();
   }
   return ctx.getImageData(0, 0, w, h);
 }
@@ -186,14 +207,11 @@ export function updateEpicenterEstimateLabels(map, estimates, cacheRef, placeNam
   const cache = cacheRef.current;
   const activeIds = new Set();
 
-  const placedLabels = [];
+  const layout = computeEpicenterLabelLayout(map, estimates);
   for (const [eventId, est] of estimates) {
     if (!est) continue;
-    const allLabels = [...estimates.values()].filter(Boolean);
-    const nearOther = allLabels.some(q => q !== est && Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5);
-    const nearIds = [...estimates].filter(([id,q]) => q && Math.abs(q.lat-est.lat)<0.5 && Math.abs(q.lon-est.lon)<0.5).map(([id])=>Number(id));
-    const leaderSide = nearIds.length>1 && Number(eventId)===Math.max(...nearIds) ? 1 : 0;
-    placedLabels.push(est);
+    const mode = layout.get(eventId) ?? 0;
+    const leaderSide = mode === 1 ? 1 : mode === 3 ? 2 : 0;
     activeIds.add(eventId);
     const imageId = `epicenter-label-${eventId}`;
     // 信頼度も内容の一部(変わったらラベルを描き直す)

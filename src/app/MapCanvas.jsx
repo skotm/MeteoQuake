@@ -1153,7 +1153,7 @@ export function MapCanvas({
           // (epicenter-estimates-layer)と同じsource(epicenter-estimates)を
           // 使うため、位置は常に連動する。icon-anchor: "left"+icon-offsetで
           // マーカーの右隣に配置する。
-          for (const [suffix, side, offset] of [["", 0, [12, 0]], ["-up", -1, [2, 0]], ["-down", 1, [2, 0]]]) map.addLayer({
+          for (const [suffix, side, offset] of [["", 0, [12, 0]], ["-down", 1, [2, 0]], ["-left", 2, [-252, 0]], ["-down-left", 3, [-242, 0]]]) map.addLayer({
             id: `epicenter-estimates-label-layer${suffix}`,
             type: "symbol",
             source: "epicenter-estimates",
@@ -1175,7 +1175,7 @@ export function MapCanvas({
             // unknown property")。
             paint: {
               "icon-opacity": ["match", ["get", "level"], 0, 0.35, 1, 0.5, 2, 0.75, 1],
-              "icon-translate": [0, side * 64],
+              "icon-translate": [0, (side === 1 || side === 3) ? 64 : 0],
             },
           });
 
@@ -1201,20 +1201,21 @@ export function MapCanvas({
               "icon-opacity": ["match", ["get", "level"], 0, 0.25, 1, 0.4, 2, 0.65, 1],
             },
           });
-          map.addLayer({
-            id: "grid-epicenter-estimates-label-layer",
+          for (const [suffix, side, offset] of [["", 0, [12, 0]], ["-down", 1, [2, 0]], ["-left", 2, [-252, 0]], ["-down-left", 3, [-242, 0]]]) map.addLayer({
+            id: `grid-epicenter-estimates-label-layer${suffix}`,
             type: "symbol",
             source: "grid-epicenter-estimates",
+            filter: ["==", ["get", "labelSide"], side],
             layout: {
               visibility: "none",
               "icon-image": ["get", "labelIconId"],
               "icon-anchor": "left",
-              "icon-offset": [12, 0],
+              "icon-offset": offset,
               "icon-size": 1,
               "icon-allow-overlap": true,
               "icon-ignore-placement": true,
             },
-            paint: { "icon-opacity": ["match", ["get", "level"], 0, 0.35, 1, 0.5, 2, 0.75, 1] },
+            paint: { "icon-opacity": ["match", ["get", "level"], 0, 0.35, 1, 0.5, 2, 0.75, 1], "icon-translate": [0, (side === 1 || side === 3) ? 64 : 0] },
           });
 
           // 【対策: ラベルが表示されないバグの保険】通常はupdateEpicenterEstimateLabels
@@ -1380,10 +1381,17 @@ export function MapCanvas({
           // グリッドの枠は観測点より前面に出す(ただし震源推定のマーカー・ラベルよりは下)。
           map.moveLayer("grid-cells-line-layer");
           map.moveLayer("epicenter-estimates-layer");
-          for (const sfx of ["", "-up", "-down"]) map.moveLayer(`epicenter-estimates-label-layer${sfx}`);
+          for (const sfx of ["", "-down", "-left", "-down-left"]) map.moveLayer(`epicenter-estimates-label-layer${sfx}`);
           map.moveLayer("grid-epicenter-estimates-layer");
-          map.moveLayer("grid-epicenter-estimates-label-layer");
+          for (const sfx of ["", "-down", "-left", "-down-left"]) map.moveLayer(`grid-epicenter-estimates-label-layer${sfx}`);
 
+          map.on("moveend", () => {
+            const placeFor = (est) => epicenterNamesGeoDataRef.current ? findEpicenterNameByPoint(epicenterNamesGeoDataRef.current, est.lat, est.lon) : null;
+            const normal = lastEpicenterEstimatesRef.current;
+            if (normal?.size) { updateEpicenterEstimateLabels(map, normal, epicenterLabelCacheRef, placeFor); map.getSource("epicenter-estimates")?.setData({ type: "FeatureCollection", features: buildEpicenterEstimateFeatures(normal, map) }); }
+            const grid = lastGridEstimatesRef.current;
+            if (grid?.size) { updateEpicenterEstimateLabels(map, grid, gridLabelCacheRef, placeFor); map.getSource("grid-epicenter-estimates")?.setData({ type: "FeatureCollection", features: buildEpicenterEstimateFeatures(grid, map) }); }
+          });
           map.on("mouseenter", "epicenter-points-layer", () => {
             map.getCanvas().style.cursor = "pointer";
           });
@@ -1896,7 +1904,7 @@ export function MapCanvas({
     }
     // 推定深さ・推定Mのラベルも、マーカー本体と同じ条件で表示する。
     // ただし緊急地震速報連動のテスト中(hideEstimateWaveCircles)は、EEWのカードと紛らわしいので出さない。
-    for (const sfx of ["", "-up", "-down"]) {
+    for (const sfx of ["", "-down", "-left", "-down-left"]) {
       const lid = `epicenter-estimates-label-layer${sfx}`;
       if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", showRealtimeMapLayers && epicenterEstimationEnabled && !hideEstimateWaveCircles ? "visible" : "none");
     }
@@ -1941,7 +1949,7 @@ export function MapCanvas({
           showRealtimeMapLayers && gridDetectionEnabled && gridCellsVisible ? "visible" : "none");
       }
     }
-    for (const layerId of ["grid-epicenter-estimates-layer", "grid-epicenter-estimates-label-layer"]) {
+    for (const layerId of ["grid-epicenter-estimates-layer", ...["", "-down", "-left", "-down-left"].map(sfx => `grid-epicenter-estimates-label-layer${sfx}`)]) {
       if (map.getLayer(layerId)) {
         map.setLayoutProperty(layerId, "visibility",
           showRealtimeMapLayers && gridDetectionEnabled && epicenterEstimationEnabled ? "visible" : "none");
@@ -2363,7 +2371,7 @@ export function MapCanvas({
         if (epicenterSource) {
           epicenterSource.setData({
             type: "FeatureCollection",
-            features: buildEpicenterEstimateFeatures(displayEstimates),
+            features: buildEpicenterEstimateFeatures(displayEstimates, map),
           });
         }
         onEpicenterEstimateChangeRef.current?.(displayEstimates);
@@ -2418,7 +2426,7 @@ export function MapCanvas({
           onEpicenterEstimateChangeRef.current?.(gridDisplay);
           updateEpicenterEstimateLabels(map, gridDisplay, gridLabelCacheRef, (est) => epicenterNamesGeoDataRef.current ? findEpicenterNameByPoint(epicenterNamesGeoDataRef.current, est.lat, est.lon) : null);
           if (gridEpicenterSource) {
-            gridEpicenterSource.setData({ type: "FeatureCollection", features: buildEpicenterEstimateFeatures(gridDisplay) });
+            gridEpicenterSource.setData({ type: "FeatureCollection", features: buildEpicenterEstimateFeatures(gridDisplay, map) });
           }
         } else {
           lastGridEstimatesRef.current = new Map();
