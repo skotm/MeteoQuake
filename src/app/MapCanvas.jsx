@@ -1153,7 +1153,7 @@ export function MapCanvas({
           // (epicenter-estimates-layer)と同じsource(epicenter-estimates)を
           // 使うため、位置は常に連動する。icon-anchor: "left"+icon-offsetで
           // マーカーの右隣に配置する。
-          for (const [suffix, side, offset] of [["", 0, [12, 0]], ["-up", -1, [24, 0]], ["-down", 1, [24, 0]]]) map.addLayer({
+          for (const [suffix, side, offset] of [["", 0, [12, 0]], ["-up", -1, [12, 0]], ["-down", 1, [12, 0]]]) map.addLayer({
             id: `epicenter-estimates-label-layer${suffix}`,
             type: "symbol",
             source: "epicenter-estimates",

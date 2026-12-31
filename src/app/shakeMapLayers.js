@@ -142,7 +142,7 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   canvas.width = w; canvas.height = h;
   const ctx = canvas.getContext("2d");
   const S = EPICENTER_LABEL_CANVAS_SCALE;
-  const paddingX = (leaderSide === 0 ? 10 : 24) * S;
+  const paddingX = (leaderSide === 0 ? 10 : 14) * S;
   const paddingY = 5 * S;
   const arrowDirection = magnitude != null ? magnitudeArrowDirection(magnitudeBound) : null;
   const parts = [["M", 13], [magnitude != null ? magnitude.toFixed(1) : "--", 23], ["深さ", 11], [String(Math.round(depthKm)), 19], ["km程度", 11]];
@@ -173,7 +173,7 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   }
   if (leaderSide !== 0) {
     ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.6 * S; ctx.beginPath();
-    ctx.moveTo(2 * S, 6 * S); ctx.lineTo(12 * S, h / 2); ctx.lineTo(20 * S, h / 2); ctx.stroke();
+    ctx.moveTo(2 * S, 6 * S); ctx.lineTo(6 * S, h / 2); ctx.lineTo(10 * S, h / 2); ctx.stroke();
   }
   return ctx.getImageData(0, 0, w, h);
 }
