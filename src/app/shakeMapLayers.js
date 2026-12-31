@@ -58,7 +58,7 @@ export function buildEpicenterEstimateFeatures(estimates) {
         // updateEpicenterEstimateLabels側でeventIdごとに1枚だけ登録・
         // 更新するbitmap(registerOrUpdateEpicenterLabelIcon参照)。
         labelIconId: `epicenter-label-${eventId}`,
-        labelSide: allEst.filter(q => q !== est && Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? 0 : placed.filter(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5).length === 0 ? 0 : 1,
+        labelSide: (() => { const nearIds = [...estimates].filter(([id,q]) => q && Math.abs(q.lat-est.lat)<0.5 && Math.abs(q.lon-est.lon)<0.5).map(([id])=>Number(id)); return nearIds.length>1 && Number(eventId)===Math.max(...nearIds) ? 1 : 0; })(),
       },
     });
   }
@@ -159,7 +159,7 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
   ctx.font = `700 ${fontSize}px ${FONT_SANS}`;
   const line2Width = ctx.measureText(line2).width;
   const textWidth = Math.max(line1Width, line2Width + arrowBlock);
-  const shrink = Math.min(1, (w - paddingX - 6 * S) / Math.max(1, textWidth));
+  const shrink = Math.min(1, (110 * S) / Math.max(1, textWidth));
   const gaugeWidth = 110 * S; // 文字の長さで変わらない固定長
   // 黒い塗りつぶしは置かず、文字の影だけで読めるようにする(A2a案)。
   ctx.textAlign = "left";
@@ -188,7 +188,8 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
     x += arrowGap + arrowWidth;
   }
   ctx.fillText(restPart, x, y);
-  y += fontSize * 1.3 + 5 * S; // ゲージは文字に被らないよう間を空ける
+  y += fontSize * 1.15 + 2 * S;
+  ctx.restore();
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
   if (confidence != null) {
@@ -201,7 +202,6 @@ export function drawEpicenterLabelCanvas(depthKm, magnitude, confidence = null, 
     ctx.fillStyle = confidence >= 0.7 ? "#34C759" : confidence >= 0.4 ? "#FF9500" : "#FF3B30";
     ctx.fill();
   }
-  ctx.restore();
   ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
   ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.6 * S;
   if (leaderSide !== 0) { ctx.beginPath();
@@ -223,7 +223,8 @@ export function updateEpicenterEstimateLabels(map, estimates, cacheRef, placeNam
     if (!est) continue;
     const allLabels = [...estimates.values()].filter(Boolean);
     const nearOther = allLabels.some(q => q !== est && Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5);
-    const leaderSide = !nearOther ? 0 : placedLabels.some(q => Math.abs(q.lat - est.lat) < 0.5 && Math.abs(q.lon - est.lon) < 0.5) ? 1 : 0;
+    const nearIds = [...estimates].filter(([id,q]) => q && Math.abs(q.lat-est.lat)<0.5 && Math.abs(q.lon-est.lon)<0.5).map(([id])=>Number(id));
+    const leaderSide = nearIds.length>1 && Number(eventId)===Math.max(...nearIds) ? 1 : 0;
     placedLabels.push(est);
     activeIds.add(eventId);
     const imageId = `epicenter-label-${eventId}`;
