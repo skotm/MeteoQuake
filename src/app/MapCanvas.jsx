@@ -1153,16 +1153,16 @@ export function MapCanvas({
           // (epicenter-estimates-layer)と同じsource(epicenter-estimates)を
           // 使うため、位置は常に連動する。icon-anchor: "left"+icon-offsetで
           // マーカーの右隣に配置する。
-          map.addLayer({
-            id: "epicenter-estimates-label-layer",
+          for (const [suffix, side, offset] of [["", 0, [12, 0]], ["-up", -1, [44, -64]], ["-down", 1, [44, 64]]]) map.addLayer({
+            id: `epicenter-estimates-label-layer${suffix}`,
             type: "symbol",
             source: "epicenter-estimates",
+            filter: ["==", ["get", "labelSide"], side],
             layout: {
               visibility: "none",
               "icon-image": ["get", "labelIconId"],
               "icon-anchor": "left",
-              // マーカー本体の半径(confirmed時8px)の外側に少し余白を取って配置
-              "icon-offset": ["match", ["get", "labelSide"], -1, ["literal", [44, -64]], 1, ["literal", [44, 64]], ["literal", [12, 0]]],
+              "icon-offset": offset,
               "icon-size": 1,
               "icon-allow-overlap": true,
               "icon-ignore-placement": true,
@@ -1379,7 +1379,7 @@ export function MapCanvas({
           // グリッドの枠は観測点より前面に出す(ただし震源推定のマーカー・ラベルよりは下)。
           map.moveLayer("grid-cells-line-layer");
           map.moveLayer("epicenter-estimates-layer");
-          map.moveLayer("epicenter-estimates-label-layer");
+          for (const sfx of ["", "-up", "-down"]) map.moveLayer(`epicenter-estimates-label-layer${sfx}`);
           map.moveLayer("grid-epicenter-estimates-layer");
           map.moveLayer("grid-epicenter-estimates-label-layer");
 
@@ -1895,12 +1895,9 @@ export function MapCanvas({
     }
     // 推定深さ・推定Mのラベルも、マーカー本体と同じ条件で表示する。
     // ただし緊急地震速報連動のテスト中(hideEstimateWaveCircles)は、EEWのカードと紛らわしいので出さない。
-    if (map.getLayer("epicenter-estimates-label-layer")) {
-      map.setLayoutProperty(
-        "epicenter-estimates-label-layer",
-        "visibility",
-        showRealtimeMapLayers && epicenterEstimationEnabled && !hideEstimateWaveCircles ? "visible" : "none"
-      );
+    for (const sfx of ["", "-up", "-down"]) {
+      const lid = `epicenter-estimates-label-layer${sfx}`;
+      if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", showRealtimeMapLayers && epicenterEstimationEnabled && !hideEstimateWaveCircles ? "visible" : "none");
     }
     // 震源推定のP波・S波到達円も、マーカーと同じ条件(強震モニタ本体+
     // 震源推定機能自体がON)の間だけ出す。
